@@ -12,6 +12,10 @@ STRAVA_SESSION_COOKIE = os.getenv("STRAVA_SESSION_COOKIE", "")
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
 SHEET_WEBHOOK_URL = os.getenv("SHEET_WEBHOOK_URL", "")
 WEBHOOK_SECRET_KEY = os.getenv("WEBHOOK_SECRET_KEY", "sleep-comp-secret-key")
+SHEET_CSV_URL = os.getenv(
+    "SHEET_CSV_URL",
+    "https://docs.google.com/spreadsheets/d/e/2PACX-1vRePCvC9b_RY80n7ulOgVQQwKEWi5GZm8gDeyl7UTaTBONtAOqOsNgGGRm5R9vQtoospZ7RaPbIupBp/pub?gid=0&single=true&output=csv"
+)
 
 # Polling Interval (in minutes)
 POLL_INTERVAL_MINUTES = int(os.getenv("POLL_INTERVAL_MINUTES", "60"))

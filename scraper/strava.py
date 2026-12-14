@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 import requests
 from bs4 import BeautifulSoup
@@ -142,9 +142,11 @@ class StravaClubScraper:
             logger.warning("STRAVA_SESSION_COOKIE is empty. Session cookie needed for private club data.")
 
         candidate_urls = [
+            f"https://www.strava.com/clubs/{self.club_id}/feed?feed_type=club&club_id={self.club_id}&num_entries=100",
             f"https://www.strava.com/clubs/{self.club_id}/feed?feed_type=club&club_id={self.club_id}",
             f"https://www.strava.com/clubs/{self.club_id}/feed",
-            f"https://www.strava.com/dashboard/feed?feed_type=club&club_id={self.club_id}",
+            f"https://www.strava.com/dashboard/feed?feed_type=club&club_id={self.club_id}&num_entries=100",
+            f"https://www.strava.com/clubs/{self.club_id}/recent_activity?num_entries=100",
             f"https://www.strava.com/clubs/{self.club_id}/recent_activity",
             f"https://www.strava.com/clubs/{self.club_id}"
         ]
@@ -346,11 +348,40 @@ class StravaClubScraper:
         return activities
 
     def _parse_html_feed(self, html_text: str) -> List[Dict[str, Any]]:
-        """Parses server-rendered HTML activity cards from Strava feed."""
+        """Parses server-rendered HTML activity cards or Next.js payload from Strava feed."""
         activities = []
         soup = BeautifulSoup(html_text, "html.parser")
 
-        # Select modern and legacy card containers
+        # 1. Check Next.js __NEXT_DATA__ script
+        next_data_script = soup.find("script", id="__NEXT_DATA__")
+        if next_data_script and (next_data_script.string or next_data_script.text):
+            try:
+                import json
+                nd = json.loads(next_data_script.string or next_data_script.text)
+                page_props = nd.get("props", {}).get("pageProps", {})
+                entries = page_props.get("preFetchedEntries") or page_props.get("entries") or []
+                if entries:
+                    extracted = self._parse_json_feed(entries)
+                    if extracted:
+                        logger.info(f"Successfully extracted {len(extracted)} activities from __NEXT_DATA__.")
+                        return extracted
+            except Exception as e:
+                logger.debug(f"Error parsing __NEXT_DATA__: {e}")
+
+        # 2. Check React / Preact data-props
+        for div in soup.select("div[data-props], div[data-react-props]"):
+            props_str = div.get("data-props") or div.get("data-react-props")
+            if props_str and ("activity" in props_str.lower() or "athlete" in props_str.lower()):
+                try:
+                    import json
+                    parsed_props = json.loads(props_str)
+                    extracted = self._parse_json_feed(parsed_props)
+                    if extracted:
+                        return extracted
+                except Exception:
+                    pass
+
+        # 3. Select modern and legacy card containers
         activity_cards = soup.select(
             "[data-testid='web-feed-entry'], [id^='feed-entry-'], div.activity, div.entry-container, div.feed-entry"
         )
