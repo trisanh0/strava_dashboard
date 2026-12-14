@@ -10,13 +10,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from utils.ai_manager import (
-    get_ai_insights_non_blocking,
-    get_ai_headlines_non_blocking,
-    clear_ai_cache,
-    get_client,
-)
-from utils.data_manager import get_data_summary, load_data
+from utils.data_manager import load_data
 
 from config import (
     COMPETITION_END_DATE,
@@ -25,8 +19,6 @@ from config import (
     GROUP_DISTANCE_GOAL,
     INDIVIDUAL_GOALS,
     N_SIMULATIONS,
-    SYSTEM_PROMPT,
-    MODELS_TO_TRY,
 )
 
 st.set_page_config(page_title="Sleep Comp Fitness Comp", page_icon="🏃", layout="wide")
@@ -807,58 +799,6 @@ def render_activity_feed(data: pd.DataFrame) -> None:
     )
 
 
-def render_ai_section(data: pd.DataFrame, ai_insights: dict) -> None:
-    """Render the AI-powered insights and fun facts section."""
-    if get_client():
-        st.subheader("Summary")
-
-        # Display background status message if currently fetching
-        if ai_insights.get("status") == "fetching":
-            current_insight = ai_insights.get("insight", "")
-            if current_insight != "Generating AI insights...":
-                st.info("Refreshing AI insights in the background. Please refresh or interact to update.")
-        
-        st.info(
-            ai_insights.get("insight", "Generating AI insights...")
-        )
-
-        ai_facts = ai_insights.get("facts", [])
-        if ai_facts and not any(
-            "Error" in f or "AI is being shy" in f or "analyzing" in f.lower() for f in ai_facts
-        ):
-            st.subheader("Key Insights")
-            for fact in ai_facts:
-                st.write(f"• {fact}")
-
-        # Construct visual metadata caption
-        meta = []
-        if "model" in ai_insights and ai_insights["model"] != "None (Pending)":
-            meta.append(f"Model: {ai_insights['model']}")
-        if "generated_at" in ai_insights:
-            try:
-                from zoneinfo import ZoneInfo
-                gen_time = datetime.datetime.fromisoformat(ai_insights["generated_at"])
-                if gen_time.tzinfo is None:
-                    gen_time = gen_time.replace(tzinfo=datetime.timezone.utc)
-                local_time = gen_time.astimezone(ZoneInfo("Pacific/Auckland"))
-                meta.append(f"Updated: {local_time.strftime('%I:%M %p, %b %d')}")
-            except:
-                try:
-                    gen_time = datetime.datetime.fromisoformat(ai_insights["generated_at"])
-                    meta.append(f"Updated: {gen_time.strftime('%I:%M %p, %b %d')}")
-                except:
-                    pass
-        
-        if ai_insights.get("status") == "fetching":
-            meta.append("Syncing...")
-            
-        if meta:
-            st.caption(" | ".join(meta))
-    else:
-        st.subheader("Insights")
-        st.info("Gemini API Error")
-
-
 def render_sidebar(df: pd.DataFrame) -> tuple:
     """Render sidebar filters and return filter values."""
     st.sidebar.header("Filters")
@@ -875,15 +815,6 @@ def render_sidebar(df: pd.DataFrame) -> tuple:
                 if key.startswith("filter_"):
                     del st.session_state[key]
             st.rerun()
-
-    if st.sidebar.button(
-        "Refresh AI",
-        width="stretch",
-        help="Trigger background generation of fresh AI roasts and headlines.",
-    ):
-        clear_ai_cache()
-        st.session_state["force_refresh_ai"] = True
-        st.rerun()
 
     st.sidebar.divider()
 
@@ -1056,23 +987,6 @@ def main():
         df, date_range, selected_teams, selected_types, selected_names
     )
 
-    # Fetch AI Content (Non-Blocking)
-    data_summary = get_data_summary(df)
-    force_refresh_ai = st.session_state.get("force_refresh_ai", False)
-    
-    ai_insights = get_ai_insights_non_blocking(
-        data_summary, SYSTEM_PROMPT, MODELS_TO_TRY, force_refresh=force_refresh_ai
-    )
-    ai_headlines = get_ai_headlines_non_blocking(
-        data_summary, SYSTEM_PROMPT, MODELS_TO_TRY, force_refresh=force_refresh_ai
-    )
-    
-    if force_refresh_ai:
-        st.session_state["force_refresh_ai"] = False
-
-    # Reserve space for breaking news ticker
-    ticker_placeholder = st.empty()
-
     # Main Dashboard Header
     st.title("Sleep Comp Fitness Comp")
 
@@ -1082,10 +996,6 @@ def main():
         )
 
     display_metrics(filtered_df)
-    st.divider()
-
-    # Reserve space for AI section (rendered last to avoid blocking)
-    ai_placeholder = st.empty()
     st.divider()
 
     # Group Section
@@ -1123,31 +1033,6 @@ def main():
 
     # Activity Feed
     render_activity_feed(filtered_df)
-
-    # Inject Ticker into top placeholder
-    if ai_headlines and "headlines" in ai_headlines:
-        headlines = ai_headlines["headlines"]
-        if isinstance(headlines, list):
-            base_str = " &nbsp;&nbsp;&nbsp;&bull;&nbsp;&nbsp;&nbsp; ".join(headlines)
-        else:
-            base_str = headlines
-
-        unit_str = f"BREAKING NEWS &nbsp;&nbsp;&nbsp;&bull;&nbsp;&nbsp;&nbsp; {base_str} &nbsp;&nbsp;&nbsp;&bull;&nbsp;&nbsp;&nbsp; "
-        headlines_str = unit_str * 5
-
-        ticker_placeholder.markdown(
-            f"""
-            <div style="background-color: #d32f2f; padding: 10px; margin-bottom: 20px; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
-                <marquee scrollamount="8" style="color: #ffffff; font-weight: bold; font-family: inherit; font-size: 1.15rem; vertical-align: middle; text-transform: uppercase;">
-                    {headlines_str}
-                </marquee>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    with ai_placeholder.container():
-        render_ai_section(df, ai_insights)
 
 
 if __name__ == "__main__":

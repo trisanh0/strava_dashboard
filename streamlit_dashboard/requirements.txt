@@ -4,5 +4,4 @@ altair
 matplotlib
 numpy
 scipy
-google-genai
 python-dotenv
