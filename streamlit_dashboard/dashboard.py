@@ -373,36 +373,40 @@ def _render_team_bar_chart(stats: pd.DataFrame) -> None:
     if stats.empty:
         return
 
-    max_effort = float(stats["Effort"].max())
+    ordered_stats = stats.sort_values("Effort", ascending=False)
+    team_order = ordered_stats["Team"].tolist()
+    max_effort = float(ordered_stats["Effort"].max())
     x_max = max_effort * 1.18 if max_effort > 0 else 1.0
 
-    bar_chart = (
-        alt.Chart(stats)
-        .mark_bar(cornerRadiusEnd=4, height=40)
-        .encode(
-            x=alt.X(
-                "Effort:Q",
-                title="Total Effort",
-                axis=None,
-                scale=alt.Scale(domain=[0, x_max]),
-            ),
-            y=alt.Y(
-                "Team:N",
-                sort="-x",
-                title=None,
-                axis=alt.Axis(labelFontSize=13, tickSize=0, domain=False),
-            ),
-            color=alt.Color("Team:N", scale=_team_color_scale(), legend=None),
-            tooltip=[
-                alt.Tooltip("Team:N"),
-                alt.Tooltip("Effort:Q", format=".1f"),
-                alt.Tooltip("Distance (km):Q", format=".1f"),
-            ],
-        )
+    base = alt.Chart(ordered_stats).encode(
+        x=alt.X(
+            "Effort:Q",
+            title="Total Effort",
+            axis=None,
+            scale=alt.Scale(domain=[0, x_max]),
+        ),
+        y=alt.Y(
+            "Team:N",
+            sort=team_order,
+            scale=alt.Scale(domain=team_order),
+            title=None,
+            axis=alt.Axis(labelFontSize=13, tickSize=0, domain=False),
+        ),
     )
-    text = bar_chart.mark_text(
+    bar_chart = base.mark_bar(cornerRadiusEnd=4, height=40).encode(
+        color=alt.Color("Team:N", scale=_team_color_scale(), legend=None),
+        tooltip=[
+            alt.Tooltip("Team:N"),
+            alt.Tooltip("Effort:Q", format=".1f"),
+            alt.Tooltip("Distance (km):Q", format=".1f"),
+        ],
+    )
+    text = base.mark_text(
         align="left", baseline="middle", dx=5, fontWeight="bold"
-    ).encode(text=alt.Text("Effort:Q", format=".1f"))
+    ).encode(
+        text=alt.Text("Effort:Q", format=".1f"),
+        color=alt.Color("Team:N", scale=_team_color_scale(), legend=None),
+    )
     st.altair_chart((bar_chart + text).properties(height=180), width="stretch")
 
 
@@ -580,38 +584,42 @@ def _render_standings_chart(stats: pd.DataFrame) -> None:
     if stats.empty:
         return
 
-    max_effort = float(stats["Effort"].max())
+    ordered_stats = stats.sort_values("Effort", ascending=False)
+    name_order = ordered_stats["Name"].tolist()
+    max_effort = float(ordered_stats["Effort"].max())
     x_max = max_effort * 1.15 if max_effort > 0 else 1.0
 
-    bar_chart = (
-        alt.Chart(stats)
-        .mark_bar(cornerRadiusEnd=4, height=30)
-        .encode(
-            x=alt.X(
-                "Effort:Q",
-                title="Total Effort",
-                axis=None,
-                scale=alt.Scale(domain=[0, x_max]),
-            ),
-            y=alt.Y(
-                "Name:N",
-                sort="-x",
-                title=None,
-                axis=alt.Axis(labelFontSize=12, tickSize=0, domain=False),
-            ),
-            color=alt.Color("Team:N", scale=_team_color_scale()),
-            tooltip=[
-                alt.Tooltip("Name:N"),
-                alt.Tooltip("Team:N"),
-                alt.Tooltip("Effort:Q", format=".1f"),
-                alt.Tooltip("Distance (km):Q", format=".1f"),
-                alt.Tooltip("Time (min):Q", format=".0f"),
-            ],
-        )
+    base = alt.Chart(ordered_stats).encode(
+        x=alt.X(
+            "Effort:Q",
+            title="Total Effort",
+            axis=None,
+            scale=alt.Scale(domain=[0, x_max]),
+        ),
+        y=alt.Y(
+            "Name:N",
+            sort=name_order,
+            scale=alt.Scale(domain=name_order),
+            title=None,
+            axis=alt.Axis(labelFontSize=12, tickSize=0, domain=False),
+        ),
     )
-    text = bar_chart.mark_text(
+    bar_chart = base.mark_bar(cornerRadiusEnd=4, height=30).encode(
+        color=alt.Color("Team:N", scale=_team_color_scale()),
+        tooltip=[
+            alt.Tooltip("Name:N"),
+            alt.Tooltip("Team:N"),
+            alt.Tooltip("Effort:Q", format=".1f"),
+            alt.Tooltip("Distance (km):Q", format=".1f"),
+            alt.Tooltip("Time (min):Q", format=".0f"),
+        ],
+    )
+    text = base.mark_text(
         align="left", baseline="middle", dx=5, fontWeight="bold"
-    ).encode(text=alt.Text("Effort:Q", format=".1f"))
+    ).encode(
+        text=alt.Text("Effort:Q", format=".1f"),
+        color=alt.Color("Team:N", scale=_team_color_scale(), legend=None),
+    )
     # Use alt.Step instead of fixed height for dynamic list sizes
     st.altair_chart((bar_chart + text).properties(height=alt.Step(40)), width="stretch")
 
