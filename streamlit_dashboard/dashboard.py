@@ -17,7 +17,6 @@ from config import (
     COMPETITION_START_DATE,
     DAYS_OF_WEEK,
     GROUP_DISTANCE_GOAL,
-    INDIVIDUAL_GOALS,
     N_SIMULATIONS,
 )
 
@@ -685,32 +684,6 @@ def render_head_to_head_comparison(data: pd.DataFrame) -> None:
         (bar + text).properties(height=alt.Step(25)),
         width="stretch",
     )
-
-
-def render_individual_goals(filtered_df: pd.DataFrame) -> None:
-    """Render progress bars for individual distance goals."""
-    st.subheader("Goal Progress")
-
-    # Get annual distance per person
-    person_stats = filtered_df.groupby("Name")["Distance (km)"].sum().to_dict()
-
-    # Create a grid of columns
-    cols = st.columns(4)
-
-    # Sort goals by person name for consistency (or by progress if preferred)
-    for i, (name, goal) in enumerate(sorted(INDIVIDUAL_GOALS.items())):
-        current = person_stats.get(name, 0)
-        progress = min(1.0, current / goal)
-
-        with cols[i % 4]:
-            with st.container(border=True):
-                st.write(f"**{name}**")
-                st.metric(
-                    label="Progress",
-                    value=f"{current:,.1f} / {goal:,.0f} km",
-                    delta=f"{(current / goal) * 100:.1f}%",
-                )
-                st.progress(progress)
 
 
 def render_individual_effort_chart(data: pd.DataFrame) -> None:

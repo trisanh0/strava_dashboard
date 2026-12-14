@@ -10,23 +10,6 @@ N_SIMULATIONS = 10000
 # --- Goals ---
 GROUP_DISTANCE_GOAL = 10000
 
-# Annual Distance Goals (km)
-INDIVIDUAL_GOALS = {
-    "Trisan": 1500,
-    "Scott": 1200,
-    "Andy": 1000,
-    "Ravi": 1200,
-    "Ben": 800,
-    "Jared": 1000,
-    "Wilco": 1000,
-    "Srikar": 1000,
-    "Raymond": 800,
-    "Tommy": 1000,
-    "Minnie": 500,
-    "Grace": 500,
-    "Chaomin": 500,
-}
-
 # --- Data Source ---
 SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/e/"
