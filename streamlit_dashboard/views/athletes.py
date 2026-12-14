@@ -317,10 +317,6 @@ def _render_sport_mix_chart(sport_mix: pd.DataFrame, team_color: str) -> None:
 
 def render_athlete_profile(athlete_scope_df: pd.DataFrame, today: datetime.date) -> None:
     """Render the Athlete Profile deep-dive scouting report."""
-    st.caption(
-        "Uses Date Range & Activity Type filters (ignores Team & Competitor filters so ranks and team share stay accurate)."
-    )
-
     if athlete_scope_df.empty:
         st.info("No activities for the selected Date Range and Activity Type filters.")
         return
@@ -347,12 +343,12 @@ def render_athlete_profile(athlete_scope_df: pd.DataFrame, today: datetime.date)
     team_color = TEAM_COLORS.get(team, "#1f77b4")
     streaks = profile["streaks"]
 
-    st.markdown(
-        f"### {profile['name']} &nbsp;"
-        f"<span style='background:{team_color}22; color:{team_color}; border:1px solid {team_color}; "
-        f"padding:2px 8px; border-radius:999px; font-size:0.8rem; font-weight:600;'>Team {team}</span>"
-        f" &nbsp;·&nbsp; **#{profile['rank']} of {profile['total_athletes']}** "
-        f"&nbsp;·&nbsp; **{profile['team_share_pct']:.1f}%** of Team {team}'s effort",
+    st.subheader(profile["name"])
+    st.caption(
+        f"<span style='display:inline-block;width:8px;height:8px;border-radius:50%;"
+        f"background:{team_color};margin-right:6px;vertical-align:middle;'></span>"
+        f"Team {team} · Rank #{profile['rank']} of {profile['total_athletes']} "
+        f"· {profile['team_share_pct']:.1f}% of team effort",
         unsafe_allow_html=True,
     )
 

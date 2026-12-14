@@ -234,10 +234,6 @@ def render_head_to_head_tab(
     today: datetime.date,
 ) -> None:
     """Render the dedicated Head-to-Head ('Tale of the Tape') tab."""
-    st.caption(
-        "Uses Date Range & Activity Type filters (ignores Team & Competitor filters so you can match up any two athletes)."
-    )
-
     if athlete_scope_df.empty:
         st.info("No activities for the selected Date Range and Activity Type filters.")
         return
