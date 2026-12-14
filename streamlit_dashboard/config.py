@@ -1,5 +1,8 @@
 import datetime
 
+# --- Timezone ---
+TIMEZONE = "Pacific/Auckland"
+
 # --- Competition Dates ---
 COMPETITION_START_DATE = datetime.date(2026, 1, 1)
 COMPETITION_END_DATE = datetime.date(2026, 12, 31)
@@ -21,6 +24,12 @@ SHEET_URL = (
 REQUIRED_COLUMNS = ["Team", "Date", "Name"]
 STRING_COLUMNS = ["Team", "Type", "Name"]
 NUMERIC_COLUMNS = ["Distance (km)", "Effort", "Time (min)", "Elevation (m)"]
+
+# --- Team Colors ---
+TEAM_COLORS = {
+    "Ravi": "#1f77b4",
+    "Srikar": "#ff7f0e",
+}
 
 # --- UI Constants ---
 DAYS_OF_WEEK = [

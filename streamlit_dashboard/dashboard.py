@@ -4,6 +4,7 @@ Main entry point for the Streamlit application.
 """
 
 import datetime
+from zoneinfo import ZoneInfo
 
 import altair as alt
 import numpy as np
@@ -18,9 +19,21 @@ from config import (
     DAYS_OF_WEEK,
     GROUP_DISTANCE_GOAL,
     N_SIMULATIONS,
+    TEAM_COLORS,
+    TIMEZONE,
 )
 
 st.set_page_config(page_title="Sleep Comp Fitness Comp", page_icon="🏃", layout="wide")
+
+
+def get_nz_today() -> datetime.date:
+    """Return today's date in New Zealand time (Pacific/Auckland)."""
+    return datetime.datetime.now(ZoneInfo(TIMEZONE)).date()
+
+
+def _team_color_scale() -> alt.Scale:
+    """Return a locked Altair color scale so team colors never flip on filter changes."""
+    return alt.Scale(domain=list(TEAM_COLORS.keys()), range=list(TEAM_COLORS.values()))
 
 
 # --- Helper Functions ---
@@ -51,29 +64,38 @@ def display_metrics(data: pd.DataFrame) -> None:
                 st.metric(label, value)
 
 
-def render_goal_progress(data: pd.DataFrame, today: datetime.date) -> None:
-    """Render a progress bar for the group distance goal with predictions."""
-    total_distance = data["Distance (km)"].sum()
-    progress = min(1.0, total_distance / GROUP_DISTANCE_GOAL)
+def render_goal_progress(full_df: pd.DataFrame, today: datetime.date) -> None:
+    """Render a progress bar for the annual group distance goal with predictions."""
+    comp_df = full_df[
+        (full_df["Date"].dt.date >= COMPETITION_START_DATE)
+        & (full_df["Date"].dt.date <= COMPETITION_END_DATE)
+    ]
+    total_distance = comp_df["Distance (km)"].sum()
+    progress = min(1.0, max(0.0, total_distance / GROUP_DISTANCE_GOAL))
 
-    # Calculate prediction based on daily average
-    days_elapsed = (today - COMPETITION_START_DATE).days + 1
+    # Calculate prediction based on full-year competition pace (unaffected by sidebar filters)
+    total_comp_days = (COMPETITION_END_DATE - COMPETITION_START_DATE).days + 1
+    effective_today = min(max(today, COMPETITION_START_DATE), COMPETITION_END_DATE)
+    days_elapsed = (effective_today - COMPETITION_START_DATE).days + 1
     if days_elapsed > 0:
-        predicted_total = (total_distance / days_elapsed) * 365
+        predicted_total = (total_distance / days_elapsed) * total_comp_days
     else:
-        predicted_total = 0
+        predicted_total = 0.0
 
-    st.subheader("Goal Progress")
+    st.subheader(
+        "Goal Progress",
+        help="Tracks the full-year 10,000 km group target across all 2026 activities (unaffected by sidebar filters).",
+    )
     st.progress(progress)
 
     with st.container(border=True):
-        st.metric("Goal", f"{total_distance:,.1f} / {GROUP_DISTANCE_GOAL:,.0f} km")
+        st.metric("Annual Group Goal", f"{total_distance:,.1f} / {GROUP_DISTANCE_GOAL:,.0f} km")
     with st.container(border=True):
         st.metric(
             "Projected Total",
             f"{predicted_total:,.1f} km",
             delta=f"{predicted_total - GROUP_DISTANCE_GOAL:,.1f} km",
-            help="Prediction based on current daily average extrapolated to 365 days.",
+            help=f"Extrapolated from {days_elapsed} elapsed competition days to {total_comp_days} days.",
         )
 
 
@@ -149,12 +171,31 @@ def run_monte_carlo_simulation(
 
 
 # --- Render Functions ---
-def render_activity_heatmap(data: pd.DataFrame) -> None:
-    """Render the effort heatmap showing daily effort."""
+def render_activity_heatmap(
+    data: pd.DataFrame, date_range: tuple, today: datetime.date
+) -> None:
+    """Render a GitHub-style calendar heatmap without ISO week wrap-around collisions."""
     st.subheader("Effort Heatmap")
 
+    if data.empty:
+        st.info("No activities for the selected filters.")
+        return
+
+    data_min = data["Date"].min().date()
+    data_max = data["Date"].max().date()
+
+    if len(date_range) == 2:
+        grid_start = date_range[0]
+        grid_end = min(date_range[1], max(today, data_max))
+        if grid_end < grid_start:
+            grid_end = date_range[1]
+    else:
+        grid_start, grid_end = data_min, data_max
+
+    normalized = data.copy()
+    normalized["CalDate"] = normalized["Date"].dt.normalize()
     daily_summary = (
-        data.groupby("Date")
+        normalized.groupby("CalDate")
         .agg(
             {
                 "Effort": "sum",
@@ -164,18 +205,71 @@ def render_activity_heatmap(data: pd.DataFrame) -> None:
             }
         )
         .reset_index()
+        .rename(columns={"CalDate": "Date"})
     )
-    daily_summary["Week"] = daily_summary["Date"].dt.isocalendar().week
-    daily_summary["Day"] = daily_summary["Date"].dt.day_name()
+
+    full_cal = pd.DataFrame({"Date": pd.date_range(grid_start, grid_end, freq="D")})
+    full_cal = full_cal.merge(daily_summary, on="Date", how="left")
+    full_cal["Effort"] = full_cal["Effort"].fillna(0.0)
+    full_cal["Distance (km)"] = full_cal["Distance (km)"].fillna(0.0)
+    full_cal["Name"] = full_cal["Name"].fillna("—")
+    full_cal["Type"] = full_cal["Type"].fillna("Rest day")
+
+    week_start = full_cal["Date"] - pd.to_timedelta(full_cal["Date"].dt.weekday, unit="D")
+    first_monday = week_start.min()
+    full_cal["WeekIdx"] = ((week_start - first_monday).dt.days // 7).astype(int)
+    full_cal["Day"] = full_cal["Date"].dt.day_name()
+
+    # Build month header labels aligned to the week column where each month begins
+    spans_multiple_years = full_cal["Date"].dt.year.nunique() > 1
+    month_fmt = "%b '%y" if spans_multiple_years else "%b"
+    month_ticks: dict[int, str] = {}
+    for _, grp in full_cal.groupby(full_cal["Date"].dt.to_period("M")):
+        first_row = grp.iloc[0]
+        w_idx = int(first_row["WeekIdx"])
+        if w_idx not in month_ticks:
+            month_ticks[w_idx] = first_row["Date"].strftime(month_fmt)
+
+    if month_ticks:
+        label_expr = (
+            " : ".join(
+                f"datum.label == '{idx}' ? '{lbl}'"
+                for idx, lbl in sorted(month_ticks.items())
+            )
+            + " : ''"
+        )
+    else:
+        label_expr = "''"
 
     heatmap = (
-        alt.Chart(daily_summary)
-        .mark_rect()
+        alt.Chart(full_cal)
+        .mark_rect(cornerRadius=2, stroke="rgba(128, 128, 128, 0.15)", strokeWidth=0.5)
         .encode(
-            x=alt.X("Week:O", title="Week of Year"),
-            y=alt.Y("Day:N", sort=DAYS_OF_WEEK, title="Day of Week"),
-            color=alt.Color(
-                "Effort:Q", title="Daily Effort", scale=alt.Scale(scheme="greens")
+            x=alt.X(
+                "WeekIdx:O",
+                title=None,
+                axis=alt.Axis(
+                    labelExpr=label_expr,
+                    labelAngle=0,
+                    ticks=False,
+                    domain=False,
+                    orient="top",
+                ),
+            ),
+            y=alt.Y(
+                "Day:N",
+                sort=DAYS_OF_WEEK,
+                title=None,
+                axis=alt.Axis(ticks=False, domain=False),
+            ),
+            color=alt.condition(
+                "datum.Effort > 0",
+                alt.Color(
+                    "Effort:Q",
+                    title="Daily Effort",
+                    scale=alt.Scale(scheme="greens"),
+                ),
+                alt.value("rgba(128, 128, 128, 0.12)"),
             ),
             tooltip=[
                 alt.Tooltip("Date:T", format="%Y-%m-%d"),
@@ -185,84 +279,120 @@ def render_activity_heatmap(data: pd.DataFrame) -> None:
                 alt.Tooltip("Type:N", title="Activities"),
             ],
         )
-        .properties(height=250)
-        .configure_axis(labelFontSize=10, titleFontSize=12)
+        .properties(height=230)
+        .configure_axis(labelFontSize=11, titleFontSize=12)
+        .configure_view(strokeWidth=0)
     )
 
     st.altair_chart(heatmap, width="stretch")
 
 
-def render_group_effort_chart(data: pd.DataFrame) -> None:
+def render_group_effort_chart(
+    data: pd.DataFrame,
+    date_range: tuple,
+    is_full_group: bool,
+    today: datetime.date,
+) -> None:
     """Render the cumulative distance line chart."""
     st.subheader(
         "Distance Progress",
-        help="The orange line is the required pace to hit the 10,000 km goal.",
+        help="When viewing the full group, the dashed line shows the required pace for the 10,000 km annual goal over the selected window.",
     )
 
-    group_daily = data.groupby("Date")["Distance (km)"].sum().reset_index()
-    group_daily = group_daily.sort_values("Date")
+    if data.empty:
+        st.info("No activities for the selected filters.")
+        return
+
+    normalized = data.copy()
+    normalized["CalDate"] = normalized["Date"].dt.normalize()
+    daily_series = normalized.groupby("CalDate")["Distance (km)"].sum()
+
+    data_min = daily_series.index.min().date()
+    data_max = daily_series.index.max().date()
+    if len(date_range) == 2:
+        win_start = date_range[0]
+        win_end = min(date_range[1], max(today, data_max))
+        if win_end < win_start:
+            win_end = date_range[1]
+    else:
+        win_start, win_end = data_min, data_max
+
+    window_dates = pd.date_range(win_start, win_end, freq="D")
+    group_daily = (
+        daily_series.reindex(window_dates, fill_value=0.0)
+        .rename_axis("Date")
+        .reset_index()
+    )
     group_daily["Cumulative Distance"] = group_daily["Distance (km)"].cumsum()
 
     line_chart = (
         alt.Chart(group_daily)
-        .mark_line(point=True, strokeWidth=3)
+        .mark_line(strokeWidth=3)
         .encode(
             x=alt.X("Date:T", title=None),
             y=alt.Y("Cumulative Distance:Q", title="Distance (km)"),
-            tooltip=["Date:T", alt.Tooltip("Cumulative Distance:Q", format=".1f")],
+            tooltip=[
+                alt.Tooltip("Date:T", format="%Y-%m-%d"),
+                alt.Tooltip("Cumulative Distance:Q", format=",.1f"),
+            ],
         )
         .properties(height=230)
     )
 
-    if group_daily.empty:
-        max_date = pd.to_datetime(datetime.date.today())
-    else:
-        max_date = group_daily["Date"].max()
+    if is_full_group and len(window_dates) >= 2:
+        total_comp_days = (COMPETITION_END_DATE - COMPETITION_START_DATE).days + 1
+        target_distance_at_end = (len(window_dates) / total_comp_days) * GROUP_DISTANCE_GOAL
 
-    min_date = pd.to_datetime(COMPETITION_START_DATE)
-
-    total_days = (pd.to_datetime(COMPETITION_END_DATE) - min_date).days
-    days_to_max = (max_date - min_date).days
-    target_distance_at_max = (days_to_max / total_days) * GROUP_DISTANCE_GOAL
-
-    ideal_df = pd.DataFrame(
-        {
-            "Date": [min_date, max_date],
-            "Cumulative Distance": [0, target_distance_at_max],
-            "Label": ["Goal Pace", "Goal Pace"],
-        }
-    )
-
-    target_line = (
-        alt.Chart(ideal_df)
-        .mark_line(strokeDash=[5, 5], color="#ff7f0e", strokeWidth=2)
-        .encode(
-            x="Date:T",
-            y="Cumulative Distance:Q",
-            tooltip=[
-                alt.Tooltip("Label:N", title="Goal"),
-                alt.Tooltip("Cumulative Distance:Q", format=".1f"),
-            ],
+        ideal_df = pd.DataFrame(
+            {
+                "Date": [window_dates[0], window_dates[-1]],
+                "Cumulative Distance": [0.0, target_distance_at_end],
+                "Label": ["10k km/yr Goal Pace", "10k km/yr Goal Pace"],
+            }
         )
-    )
 
-    st.altair_chart((line_chart + target_line), width="stretch")
+        target_line = (
+            alt.Chart(ideal_df)
+            .mark_line(strokeDash=[5, 5], color="#ff7f0e", strokeWidth=2)
+            .encode(
+                x="Date:T",
+                y="Cumulative Distance:Q",
+                tooltip=[
+                    alt.Tooltip("Label:N", title="Target"),
+                    alt.Tooltip("Cumulative Distance:Q", format=",.1f"),
+                ],
+            )
+        )
+        st.altair_chart((line_chart + target_line), width="stretch")
+    else:
+        st.altair_chart(line_chart, width="stretch")
 
 
 def _render_team_bar_chart(stats: pd.DataFrame) -> None:
     """Render a horizontal bar chart for team standings."""
+    if stats.empty:
+        return
+
+    max_effort = float(stats["Effort"].max())
+    x_max = max_effort * 1.18 if max_effort > 0 else 1.0
+
     bar_chart = (
         alt.Chart(stats)
         .mark_bar(cornerRadiusEnd=4, height=40)
         .encode(
-            x=alt.X("Effort:Q", title="Total Effort", axis=None),
+            x=alt.X(
+                "Effort:Q",
+                title="Total Effort",
+                axis=None,
+                scale=alt.Scale(domain=[0, x_max]),
+            ),
             y=alt.Y(
                 "Team:N",
                 sort="-x",
                 title=None,
                 axis=alt.Axis(labelFontSize=13, tickSize=0, domain=False),
             ),
-            color=alt.Color("Team:N", legend=None),
+            color=alt.Color("Team:N", scale=_team_color_scale(), legend=None),
             tooltip=[
                 alt.Tooltip("Team:N"),
                 alt.Tooltip("Effort:Q", format=".1f"),
@@ -337,7 +467,11 @@ def render_win_probability(df: pd.DataFrame, today: datetime.date) -> None:
             .mark_arc(innerRadius=60)
             .encode(
                 theta=alt.Theta(field="Probability", type="quantitative"),
-                color=alt.Color(field="Team"),
+                color=alt.Color(
+                    field="Team",
+                    type="nominal",
+                    scale=_team_color_scale(),
+                ),
                 tooltip=["Team", alt.Tooltip("Probability", format=".1%")],
                 order=alt.Order("Probability", sort="descending"),
             )
@@ -352,6 +486,10 @@ def render_win_probability(df: pd.DataFrame, today: datetime.date) -> None:
 def render_team_effort_chart(data: pd.DataFrame) -> None:
     """Render the cumulative team effort line chart."""
     st.subheader("Effort")
+
+    if data.empty:
+        st.info("No activities for the selected filters.")
+        return
 
     team_daily = data.groupby(["Team", "Date"])["Effort"].sum().reset_index()
     team_daily = team_daily.sort_values("Date")
@@ -371,8 +509,14 @@ def render_team_effort_chart(data: pd.DataFrame) -> None:
         pivot_df = pivot_df.reindex(all_dates).ffill().fillna(0)
         pivot_df = pivot_df.reset_index().rename(columns={"index": "Date"})
         pivot_df["Gap"] = (pivot_df[team1] - pivot_df[team2]).abs()
+        pivot_df["Upper"] = np.maximum(pivot_df[team1], pivot_df[team2])
 
-        team_daily = pd.merge(team_daily, pivot_df, on="Date", how="left")
+        team_daily = pd.merge(
+            team_daily,
+            pivot_df[["Date", team1, team2, "Gap"]],
+            on="Date",
+            how="left",
+        )
 
         shared_tooltip = [
             alt.Tooltip("Date:T", format="%Y-%m-%d"),
@@ -381,18 +525,26 @@ def render_team_effort_chart(data: pd.DataFrame) -> None:
             alt.Tooltip("Gap:Q", format=".1f", title="Gap"),
         ]
 
-        area_chart = (
+        color_team1 = TEAM_COLORS.get(team1, "#1f77b4")
+        color_team2 = TEAM_COLORS.get(team2, "#ff7f0e")
+
+        area_team1 = (
             alt.Chart(pivot_df)
-            .mark_area(opacity=0.2)
+            .mark_area(opacity=0.2, color=color_team1)
+            .encode(
+                x=alt.X("Date:T", title=None),
+                y=alt.Y(f"{team2}:Q", title="Effort"),
+                y2=alt.Y2("Upper:Q"),
+                tooltip=shared_tooltip,
+            )
+        )
+        area_team2 = (
+            alt.Chart(pivot_df)
+            .mark_area(opacity=0.2, color=color_team2)
             .encode(
                 x=alt.X("Date:T", title=None),
                 y=alt.Y(f"{team1}:Q", title="Effort"),
-                y2=alt.Y2(f"{team2}:Q"),
-                color=alt.condition(
-                    f"datum['{team1}'] > datum['{team2}']",
-                    alt.value("#1f77b4"),
-                    alt.value("#ff7f0e"),
-                ),
+                y2=alt.Y2("Upper:Q"),
                 tooltip=shared_tooltip,
             )
         )
@@ -403,11 +555,11 @@ def render_team_effort_chart(data: pd.DataFrame) -> None:
             .encode(
                 x=alt.X("Date:T", title=None),
                 y=alt.Y("Cumulative Effort:Q", title="Effort"),
-                color=alt.Color("Team:N"),
+                color=alt.Color("Team:N", scale=_team_color_scale()),
                 tooltip=shared_tooltip,
             )
         )
-        final_chart = (area_chart + team_line_chart).properties(height=230)
+        final_chart = (area_team1 + area_team2 + team_line_chart).properties(height=230)
     else:
         team_line_chart = (
             alt.Chart(team_daily)
@@ -415,7 +567,7 @@ def render_team_effort_chart(data: pd.DataFrame) -> None:
             .encode(
                 x=alt.X("Date:T", title=None),
                 y=alt.Y("Cumulative Effort:Q", title="Effort"),
-                color=alt.Color("Team:N"),
+                color=alt.Color("Team:N", scale=_team_color_scale()),
                 tooltip=["Date", "Team", "Cumulative Effort"],
             )
         )
@@ -428,18 +580,26 @@ def _render_standings_chart(stats: pd.DataFrame) -> None:
     if stats.empty:
         return
 
+    max_effort = float(stats["Effort"].max())
+    x_max = max_effort * 1.15 if max_effort > 0 else 1.0
+
     bar_chart = (
         alt.Chart(stats)
         .mark_bar(cornerRadiusEnd=4, height=30)
         .encode(
-            x=alt.X("Effort:Q", title="Total Effort", axis=None),
+            x=alt.X(
+                "Effort:Q",
+                title="Total Effort",
+                axis=None,
+                scale=alt.Scale(domain=[0, x_max]),
+            ),
             y=alt.Y(
                 "Name:N",
                 sort="-x",
                 title=None,
                 axis=alt.Axis(labelFontSize=12, tickSize=0, domain=False),
             ),
-            color=alt.Color("Team:N"),
+            color=alt.Color("Team:N", scale=_team_color_scale()),
             tooltip=[
                 alt.Tooltip("Name:N"),
                 alt.Tooltip("Team:N"),
@@ -772,7 +932,7 @@ def render_activity_feed(data: pd.DataFrame) -> None:
     )
 
 
-def render_sidebar(df: pd.DataFrame) -> tuple:
+def render_sidebar(df: pd.DataFrame, today: datetime.date) -> tuple:
     """Render sidebar filters and return filter values."""
     st.sidebar.header("Filters")
 
@@ -793,7 +953,8 @@ def render_sidebar(df: pd.DataFrame) -> tuple:
 
     # --- Date Range Filter ---
     min_date, max_date = df["Date"].min(), df["Date"].max()
-    today = datetime.date.today()
+    lower_bound = min_date.date()
+    upper_bound = max(max_date.date(), today)
 
     # Initialize date filter state
     if "filter_date_preset" not in st.session_state:
@@ -810,7 +971,7 @@ def render_sidebar(df: pd.DataFrame) -> tuple:
                 today.replace(day=1) - datetime.timedelta(days=1),
             ),
             "Year to Date": (datetime.date(today.year, 1, 1), today),
-            "All Time": (min_date.date(), max_date.date()),
+            "All Time": (lower_bound, max_date.date()),
         }
 
         selected_preset = st.radio(
@@ -821,17 +982,17 @@ def render_sidebar(df: pd.DataFrame) -> tuple:
             label_visibility="collapsed",
         )
 
-        # Get preset dates, clamped to available data range
+        # Get preset dates, clamped safely to bounds so start <= end even on day 1 of a month
         preset_start, preset_end = date_presets[selected_preset]
-        preset_start = max(preset_start, min_date.date())
-        preset_end = min(preset_end, max_date.date())
+        preset_end = min(max(preset_end, lower_bound), upper_bound)
+        preset_start = min(max(preset_start, lower_bound), preset_end)
 
         # Custom date input (updates based on preset)
         date_range = st.date_input(
             "Custom Range",
             value=(preset_start, preset_end),
-            min_value=min_date,
-            max_value=max_date,
+            min_value=lower_bound,
+            max_value=upper_bound,
             label_visibility="collapsed",
         )
 
@@ -951,13 +1112,20 @@ def main():
         st.stop()
 
     df["Month"] = df["Date"].dt.strftime("%Y-%m")
-    today = datetime.date.today()
+    today = get_nz_today()
     current_month = today.strftime("%Y-%m")
 
     # Sidebar Filters
-    date_range, selected_teams, selected_types, selected_names = render_sidebar(df)
+    date_range, selected_teams, selected_types, selected_names = render_sidebar(
+        df, today
+    )
     filtered_df, history_df = apply_filters(
         df, date_range, selected_teams, selected_types, selected_names
+    )
+    is_full_group = (
+        len(selected_teams) == df["Team"].nunique()
+        and len(selected_types) == df["Type"].nunique()
+        and len(selected_names) == df["Name"].nunique()
     )
 
     # Main Dashboard Header
@@ -973,13 +1141,13 @@ def main():
 
     # Group Section
     st.header("Group")
-    render_activity_heatmap(filtered_df)
+    render_activity_heatmap(filtered_df, date_range, today)
 
     col_group_effort, col_goal_progress = st.columns(2)
     with col_group_effort:
-        render_group_effort_chart(filtered_df)
+        render_group_effort_chart(filtered_df, date_range, is_full_group, today)
     with col_goal_progress:
-        render_goal_progress(filtered_df, today)
+        render_goal_progress(df, today)
 
     st.divider()
 

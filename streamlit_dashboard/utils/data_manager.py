@@ -19,7 +19,9 @@ def load_data() -> pd.DataFrame:
         df["Date"] = pd.to_datetime(df["Date"])
 
         for col in STRING_COLUMNS:
-            df[col] = df[col].astype(str)
+            df[col] = df[col].astype(str).str.strip()
+
+        df = df[(df["Team"] != "") & (df["Name"] != "")]
 
         for col in NUMERIC_COLUMNS:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
