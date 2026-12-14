@@ -67,11 +67,11 @@ def _render_h2h_race_chart(
     cum_piv["Upper"] = np.maximum(cum_piv[athlete1], cum_piv[athlete2])
 
     long_df = cum_piv.melt(
-        id_vars=["Date", athlete1, athlete2, "Gap"],
+        id_vars=["Date", "Gap"],
         value_vars=[athlete1, athlete2],
         var_name="Athlete",
         value_name="Cumulative Effort",
-    )
+    ).merge(cum_piv[["Date", athlete1, athlete2]], on="Date", how="left")
 
     color_scale = alt.Scale(domain=[athlete1, athlete2], range=[color1, color2])
     shared_tooltip = [
