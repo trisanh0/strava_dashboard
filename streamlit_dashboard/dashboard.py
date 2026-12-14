@@ -174,8 +174,6 @@ def main() -> None:
     summary_parts = []
     if len(date_range) == 2:
         summary_parts.append(f"**{date_range[0]}** to **{date_range[1]}**")
-    summary_parts.append(f"{len(selected_teams)}/{df['Team'].nunique()} teams")
-    summary_parts.append(f"{len(selected_names)}/{df['Name'].nunique()} athletes")
     summary_parts.append(f"{len(filtered_df):,} activities")
     st.caption(" · ".join(summary_parts))
 
