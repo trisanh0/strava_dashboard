@@ -11,6 +11,8 @@ import pandas as pd
 
 from config import (
     COMPETITION_START_DATE,
+    DISTANCE_LANDMARKS,
+    ELEVATION_LANDMARKS,
     N_SIMULATIONS,
     TEAM_COLORS,
     TIMEZONE,
@@ -306,3 +308,389 @@ def run_monte_carlo_simulation(
     ).reset_index()
     win_probs.columns = ["Team", "Probability"]
     return win_probs
+
+
+def match_distance_landmark(distance_km: float, min_km: float = 0.0) -> dict:
+    """Return the closest distance landmark from Auckland to distance_km."""
+    dist = float(distance_km)
+    candidates = [lm for lm in DISTANCE_LANDMARKS if lm["km"] >= min_km]
+    if not candidates:
+        candidates = DISTANCE_LANDMARKS
+    best = min(candidates, key=lambda lm: abs(lm["km"] - dist))
+    return {
+        "name": best["name"],
+        "country": best["country"],
+        "lat": best["lat"],
+        "lon": best["lon"],
+        "km": best["km"],
+        "diff_km": dist - best["km"],
+        "ratio": (dist / best["km"]) if best["km"] > 0 else 0.0,
+    }
+
+
+def match_elevation_landmark(elevation_m: float) -> dict | None:
+    """Return the best matching elevation landmark for elevation_m, or None if <= 0."""
+    elev = float(elevation_m)
+    if elev <= 0:
+        return None
+    eligible = [(name, m) for name, m in ELEVATION_LANDMARKS if m <= elev]
+    name, meters = eligible[-1] if eligible else ELEVATION_LANDMARKS[0]
+    return {
+        "name": name,
+        "meters": meters,
+        "multiple": elev / meters,
+    }
+
+
+def compute_monthly_team_results(year_df: pd.DataFrame, year: int) -> pd.DataFrame:
+    """Compute month-by-month team totals, winner, and margin across all 12 months."""
+    all_months = [f"{year}-{m:02d}" for m in range(1, 13)]
+    teams = sorted(year_df["Team"].unique()) if not year_df.empty else []
+
+    if not year_df.empty and teams:
+        monthly = (
+            year_df.assign(MonthKey=year_df["Date"].dt.strftime("%Y-%m"))
+            .groupby(["MonthKey", "Team"])["Effort"]
+            .sum()
+            .unstack(fill_value=0.0)
+            .reindex(index=all_months, columns=teams, fill_value=0.0)
+        )
+    else:
+        monthly = pd.DataFrame(0.0, index=all_months, columns=teams)
+
+    rows = []
+    for month_key in all_months:
+        label = datetime.date(year, int(month_key.split("-")[1]), 1).strftime("%b")
+        row_vals = monthly.loc[month_key] if teams else pd.Series(dtype=float)
+        total_effort = float(row_vals.sum()) if len(row_vals) > 0 else 0.0
+
+        if total_effort <= 0 or len(teams) == 0:
+            winner = None
+            margin = 0.0
+        elif len(teams) == 1:
+            winner = teams[0]
+            margin = float(row_vals[teams[0]])
+        else:
+            sorted_vals = row_vals.sort_values(ascending=False)
+            top_val = float(sorted_vals.iloc[0])
+            second_val = float(sorted_vals.iloc[1])
+            if abs(top_val - second_val) < 1e-6:
+                winner = "Tie"
+                margin = 0.0
+            else:
+                winner = str(sorted_vals.index[0])
+                margin = top_val - second_val
+
+        entry = {
+            "Month": month_key,
+            "MonthLabel": label,
+            "Winner": winner,
+            "Margin": round(margin, 1),
+            "TotalEffort": round(total_effort, 1),
+        }
+        for t in teams:
+            entry[t] = round(float(row_vals[t]), 1)
+        rows.append(entry)
+
+    return pd.DataFrame(rows)
+
+
+def compute_yearly_podium(year_df: pd.DataFrame) -> dict:
+    """Compute team standings, monthly win counts, top 3 podium, and 4th+ standings."""
+    if year_df.empty:
+        return {
+            "teams": pd.DataFrame(),
+            "margin": 0.0,
+            "monthly_team_wins": {},
+            "top3": pd.DataFrame(),
+            "rest": pd.DataFrame(),
+        }
+
+    year = int(year_df["Date"].dt.year.mode().iloc[0])
+    teams_df = (
+        year_df.groupby("Team")
+        .agg(
+            Effort=("Effort", "sum"),
+            **{"Distance (km)": ("Distance (km)", "sum")},
+            **{"Time (min)": ("Time (min)", "sum")},
+            Activities=("Effort", "count"),
+        )
+        .sort_values("Effort", ascending=False)
+        .reset_index()
+    )
+
+    margin = (
+        float(teams_df.iloc[0]["Effort"] - teams_df.iloc[1]["Effort"])
+        if len(teams_df) >= 2
+        else float(teams_df.iloc[0]["Effort"])
+    )
+
+    monthly_results = compute_monthly_team_results(year_df, year)
+    monthly_team_wins = {t: 0 for t in teams_df["Team"]}
+    for w in monthly_results["Winner"].dropna():
+        if w in monthly_team_wins:
+            monthly_team_wins[w] += 1
+
+    indiv_df = (
+        year_df.groupby(["Name", "Team"])
+        .agg(
+            Effort=("Effort", "sum"),
+            **{"Distance (km)": ("Distance (km)", "sum")},
+            **{"Time (min)": ("Time (min)", "sum")},
+            **{"Elevation (m)": ("Elevation (m)", "sum")},
+            Activities=("Effort", "count"),
+        )
+        .reset_index()
+        .sort_values(["Effort", "Distance (km)", "Name"], ascending=[False, False, True])
+        .reset_index(drop=True)
+    )
+    indiv_df["Rank"] = indiv_df.index + 1
+
+    return {
+        "teams": teams_df,
+        "margin": margin,
+        "monthly_team_wins": monthly_team_wins,
+        "top3": indiv_df.iloc[:3].copy(),
+        "rest": indiv_df.iloc[3:].copy(),
+    }
+
+
+def compute_monthly_group_volume(year_df: pd.DataFrame, year: int) -> pd.DataFrame:
+    """Return a 12-month Jan-Dec summary of group effort, distance, elevation, time, and sessions."""
+    all_months = [f"{year}-{m:02d}" for m in range(1, 13)]
+    if year_df.empty:
+        agg = pd.DataFrame(
+            0.0,
+            index=all_months,
+            columns=["Effort", "Distance (km)", "Elevation (m)", "Time (min)", "Activities"],
+        )
+    else:
+        agg = (
+            year_df.assign(MonthKey=year_df["Date"].dt.strftime("%Y-%m"))
+            .groupby("MonthKey")
+            .agg(
+                Effort=("Effort", "sum"),
+                **{"Distance (km)": ("Distance (km)", "sum")},
+                **{"Elevation (m)": ("Elevation (m)", "sum")},
+                **{"Time (min)": ("Time (min)", "sum")},
+                Activities=("Effort", "count"),
+            )
+            .reindex(all_months, fill_value=0)
+        )
+
+    out = agg.reset_index().rename(columns={"index": "Month", "MonthKey": "Month"})
+    out["MonthLabel"] = pd.to_datetime(out["Month"] + "-01").dt.strftime("%b")
+    max_effort = float(out["Effort"].max()) if not out.empty else 0.0
+    out["IsPeak"] = (out["Effort"] == max_effort) & (max_effort > 0)
+    return out
+
+
+def compute_team_sport_dna(year_df: pd.DataFrame) -> pd.DataFrame:
+    """Return % of team effort per sport (excluding 0-effort sports), ordered by total effort."""
+    if year_df.empty:
+        return pd.DataFrame()
+
+    positive = year_df[year_df["Effort"] > 0]
+    if positive.empty:
+        return pd.DataFrame()
+
+    by_sport = (
+        positive.groupby(["Team", "Type"])
+        .agg(
+            Effort=("Effort", "sum"),
+            **{"Distance (km)": ("Distance (km)", "sum")},
+            Activities=("Effort", "count"),
+        )
+        .reset_index()
+    )
+    team_totals = by_sport.groupby("Team")["Effort"].transform("sum")
+    by_sport["EffortPct"] = np.where(
+        team_totals > 0, (by_sport["Effort"] / team_totals) * 100.0, 0.0
+    )
+    by_sport["TotalSportEffort"] = by_sport.groupby("Type")["Effort"].transform("sum")
+    return by_sport.sort_values(
+        ["TotalSportEffort", "Effort"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+
+def compute_monthly_rank_history(year_df: pd.DataFrame, year: int) -> pd.DataFrame:
+    """Compute each athlete's cumulative rank (1..N) at the end of every active month."""
+    if year_df.empty:
+        return pd.DataFrame()
+
+    max_month_num = int(year_df["Date"].dt.month.max())
+    months = [f"{year}-{m:02d}" for m in range(1, max_month_num + 1)]
+    athletes = (
+        year_df.groupby("Name")["Team"]
+        .agg(lambda s: s.mode().iloc[0])
+        .reset_index()
+    )
+    names = athletes["Name"].tolist()
+
+    monthly_raw = (
+        year_df.assign(MonthKey=year_df["Date"].dt.strftime("%Y-%m"))
+        .groupby(["MonthKey", "Name"])[["Effort", "Distance (km)"]]
+        .sum()
+    )
+    full_idx = pd.MultiIndex.from_product([months, names], names=["Month", "Name"])
+    grid = monthly_raw.reindex(full_idx, fill_value=0.0).reset_index()
+    grid = grid.sort_values(["Name", "Month"])
+    grid["CumulativeEffort"] = grid.groupby("Name")["Effort"].cumsum()
+    grid["CumulativeDistance"] = grid.groupby("Name")["Distance (km)"].cumsum()
+
+    ranked_frames = []
+    for month_key in months:
+        sub = grid[grid["Month"] == month_key].copy()
+        sub = sub.sort_values(
+            ["CumulativeEffort", "CumulativeDistance", "Name"],
+            ascending=[False, False, True],
+        ).reset_index(drop=True)
+        sub["Rank"] = sub.index + 1
+        ranked_frames.append(sub)
+
+    ranked = pd.concat(ranked_frames, ignore_index=True).merge(
+        athletes, on="Name", how="left"
+    )
+    ranked = ranked.sort_values(["Name", "Month"]).reset_index(drop=True)
+    ranked["PrevRank"] = ranked.groupby("Name")["Rank"].shift(1)
+    ranked["RankDelta"] = ranked["PrevRank"] - ranked["Rank"]
+    ranked["MonthLabel"] = pd.to_datetime(ranked["Month"] + "-01").dt.strftime("%b")
+    ranked["IsFinalMonth"] = ranked["Month"] == months[-1]
+    return ranked
+
+
+def compute_personal_wrapped(
+    year_df: pd.DataFrame, athlete: str, year: int
+) -> dict:
+    """Compute a complete personal Year in Review summary for one athlete."""
+    athlete_df = year_df[year_df["Name"] == athlete].copy()
+    if athlete_df.empty:
+        return {"empty": True}
+
+    leaderboard = (
+        year_df.groupby(["Name", "Team"])
+        .agg(
+            Effort=("Effort", "sum"),
+            **{"Distance (km)": ("Distance (km)", "sum")},
+        )
+        .reset_index()
+        .sort_values(["Effort", "Distance (km)", "Name"], ascending=[False, False, True])
+        .reset_index(drop=True)
+    )
+    total_athletes = len(leaderboard)
+    rank_idx = int(leaderboard.index[leaderboard["Name"] == athlete][0])
+    rank = rank_idx + 1
+
+    team = str(athlete_df["Team"].mode().iloc[0])
+    effort = float(athlete_df["Effort"].sum())
+    distance = float(athlete_df["Distance (km)"].sum())
+    elevation = float(athlete_df["Elevation (m)"].sum())
+    time_min = float(athlete_df["Time (min)"].sum())
+    activities = len(athlete_df)
+
+    team_effort = float(year_df[year_df["Team"] == team]["Effort"].sum())
+    team_share_pct = (effort / team_effort * 100.0) if team_effort > 0 else 0.0
+
+    group_dist = float(year_df["Distance (km)"].sum())
+    group_dist_share_pct = (distance / group_dist * 100.0) if group_dist > 0 else 0.0
+
+    streaks = compute_streaks(
+        athlete_df["Date"], datetime.date(year, 12, 31)
+    )
+
+    sport_agg = (
+        athlete_df.groupby("Type")
+        .agg(Effort=("Effort", "sum"), Activities=("Effort", "count"))
+        .reset_index()
+    )
+    if effort > 0:
+        top_sport = sport_agg.sort_values(
+            ["Effort", "Activities"], ascending=[False, False]
+        ).iloc[0]
+        sport_pct = float(top_sport["Effort"]) / effort * 100.0
+    else:
+        top_sport = sport_agg.sort_values("Activities", ascending=False).iloc[0]
+        sport_pct = float(top_sport["Activities"]) / activities * 100.0
+
+    signature_sport = {
+        "type": str(top_sport["Type"]),
+        "pct": sport_pct,
+        "effort": float(top_sport["Effort"]),
+        "activities": int(top_sport["Activities"]),
+    }
+
+    all_months = [f"{year}-{m:02d}" for m in range(1, 13)]
+    monthly_series = (
+        athlete_df.assign(MonthKey=athlete_df["Date"].dt.strftime("%Y-%m"))
+        .groupby("MonthKey")["Effort"]
+        .sum()
+        .reindex(all_months, fill_value=0.0)
+    )
+    monthly_effort = [
+        (datetime.date(year, int(m.split("-")[1]), 1).strftime("%b"), float(val))
+        for m, val in monthly_series.items()
+    ]
+    if effort > 0:
+        peak_month_key = str(monthly_series.idxmax())
+        peak_month_val = float(monthly_series.max())
+    else:
+        monthly_counts = (
+            athlete_df.assign(MonthKey=athlete_df["Date"].dt.strftime("%Y-%m"))
+            .groupby("MonthKey")["Effort"]
+            .count()
+            .reindex(all_months, fill_value=0)
+        )
+        peak_month_key = str(monthly_counts.idxmax())
+        peak_month_val = float(monthly_series[peak_month_key])
+
+    peak_month = {
+        "label": datetime.date(year, int(peak_month_key.split("-")[1]), 1).strftime("%B"),
+        "short_label": datetime.date(year, int(peak_month_key.split("-")[1]), 1).strftime("%b"),
+        "effort": peak_month_val,
+    }
+
+    day_counts = athlete_df["Date"].dt.day_name().value_counts()
+    fav_day = str(day_counts.index[0])
+    fav_day_count = int(day_counts.iloc[0])
+    favorite_day = {
+        "day": fav_day,
+        "count": fav_day_count,
+        "pct": (fav_day_count / activities * 100.0) if activities > 0 else 0.0,
+    }
+
+    closest_rival = None
+    if total_athletes >= 2:
+        others = leaderboard[leaderboard["Name"] != athlete].copy()
+        others["AbsGap"] = (others["Effort"] - effort).abs()
+        rival_row = others.sort_values(["AbsGap", "Effort"], ascending=[True, False]).iloc[0]
+        closest_rival = {
+            "name": str(rival_row["Name"]),
+            "team": str(rival_row["Team"]),
+            "gap": effort - float(rival_row["Effort"]),
+        }
+
+    return {
+        "empty": False,
+        "name": athlete,
+        "team": team,
+        "year": year,
+        "rank": rank,
+        "total_athletes": total_athletes,
+        "effort": effort,
+        "distance": distance,
+        "elevation": elevation,
+        "time_min": time_min,
+        "activities": activities,
+        "active_days": streaks["active_days"],
+        "active_weeks": streaks["active_weeks"],
+        "longest_week_streak": streaks["longest_week_streak"],
+        "team_share_pct": team_share_pct,
+        "group_dist_share_pct": group_dist_share_pct,
+        "signature_sport": signature_sport,
+        "peak_month": peak_month,
+        "favorite_day": favorite_day,
+        "closest_rival": closest_rival,
+        "monthly_effort": monthly_effort,
+        "distance_landmark": match_distance_landmark(distance),
+        "elevation_landmark": match_elevation_landmark(elevation),
+    }
