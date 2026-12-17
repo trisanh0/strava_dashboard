@@ -593,7 +593,6 @@ def compute_monthly_rank_history(year_df: pd.DataFrame, year: int) -> pd.DataFra
     ranked["PrevRank"] = ranked.groupby("Name")["Rank"].shift(1)
     ranked["RankDelta"] = ranked["PrevRank"] - ranked["Rank"]
     ranked["MonthLabel"] = pd.to_datetime(ranked["Month"] + "-01").dt.strftime("%b")
-    ranked["IsFirstMonth"] = ranked["Month"] == months[0]
     ranked["IsFinalMonth"] = ranked["Month"] == months[-1]
     return ranked
 

@@ -1006,13 +1006,6 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
         .sort_values("Month")["MonthLabel"]
         .tolist()
     )
-    ranked = ranked.copy()
-    ranked["StartLabel"] = ranked.apply(
-        lambda r: f"{r['Name']} #{int(r['Rank'])}", axis=1
-    )
-    ranked["EndLabel"] = ranked.apply(
-        lambda r: f"#{int(r['Rank'])} {r['Name']}", axis=1
-    )
 
     hover_dim = alt.selection_point(fields=["Name"], on="pointerover", empty=True)
     hover_pop = alt.selection_point(fields=["Name"], on="pointerover", empty=False)
@@ -1023,7 +1016,7 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
             sort=month_order,
             scale=alt.Scale(domain=month_order, padding=0.04),
             title=None,
-            axis=alt.Axis(labelAngle=0),
+            axis=alt.Axis(labelAngle=0, labelOverlap="parity"),
         ),
         y=alt.Y(
             "Rank:Q",
@@ -1031,7 +1024,9 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
             title=None,
             axis=alt.Axis(
                 values=list(range(1, n_athletes + 1)),
-                labels=False,
+                labelExpr="'#' + datum.value",
+                labelFontSize=11,
+                labelPadding=6,
                 ticks=False,
                 domain=False,
                 grid=True,
@@ -1065,42 +1060,27 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
         .add_params(hover_dim, hover_pop)
     )
 
-    start_labels = (
-        base.transform_filter("datum.IsFirstMonth")
-        .mark_text(
-            align="right",
-            baseline="middle",
-            dx=-10,
-            fontSize=11,
-            fontWeight="bold",
-            clip=False,
-        )
-        .encode(
-            text=alt.Text("StartLabel:N"),
-            opacity=alt.condition(hover_dim, alt.value(0.88), alt.value(0.22)),
-        )
-    )
     end_labels = (
         base.transform_filter("datum.IsFinalMonth")
         .mark_text(
             align="left",
             baseline="middle",
-            dx=10,
+            dx=8,
             fontSize=11,
             fontWeight="bold",
             clip=False,
         )
         .encode(
-            text=alt.Text("EndLabel:N"),
+            text=alt.Text("Name:N"),
             opacity=alt.condition(hover_dim, alt.value(0.88), alt.value(0.22)),
         )
     )
 
     chart = (
-        (lines + points + start_labels + end_labels)
+        (lines + points + end_labels)
         .properties(
             height=max(320, n_athletes * 28),
-            padding={"left": 105, "right": 105},
+            padding={"left": 4, "right": 8, "top": 6, "bottom": 6},
         )
         .configure_view(strokeWidth=0)
     )
