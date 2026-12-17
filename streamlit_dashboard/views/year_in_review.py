@@ -6,6 +6,7 @@ and My Year (personal Wrapped summary card + SVG export).
 import datetime
 import html
 import math
+import re
 
 import altair as alt
 import pandas as pd
@@ -17,6 +18,7 @@ from utils.metrics import (
     compute_monthly_group_volume,
     compute_monthly_rank_history,
     compute_monthly_team_results,
+    compute_personal_wrapped,
     compute_team_sport_dna,
     compute_yearly_podium,
     format_duration,
@@ -973,6 +975,366 @@ def _render_group_recap_view(year_df: pd.DataFrame, year: int) -> None:
     _render_season_story_section(year_df, year)
 
 
+def _format_rival_text(closest_rival: dict | None) -> str:
+    """Format closest rival name and signed effort gap."""
+    if not closest_rival:
+        return "—"
+    gap = closest_rival["gap"]
+    sign = "+" if gap >= 0 else ""
+    return f"{closest_rival['name']} ({sign}{gap:,.1f})"
+
+
+def _format_personal_scale_text(wrapped: dict) -> str:
+    """Format personal distance and optional elevation landmark comparisons."""
+    dist_lm = wrapped["distance_landmark"]
+    parts = [f"Auckland → {dist_lm['name']}"]
+    elev_lm = wrapped["elevation_landmark"]
+    if elev_lm is not None:
+        parts.append(f"{elev_lm['multiple']:.1f}× {elev_lm['name']}")
+    return " · ".join(parts)
+
+
+def build_personal_wrapped_svg(wrapped: dict) -> str:
+    """Build a self-contained 800x540 editorial SVG card for an athlete's Year in Review."""
+    team = str(wrapped["team"])
+    team_color = TEAM_COLORS.get(team, "#1f77b4")
+    esc = html.escape
+
+    name = esc(str(wrapped["name"]))
+    year = int(wrapped["year"])
+    rank_str = f"#{wrapped['rank']} / {wrapped['total_athletes']}"
+    team_sub = esc(f"Team {team} · {wrapped['team_share_pct']:.1f}% of team effort")
+
+    kpis = [
+        ("EFFORT", f"{wrapped['effort']:,.1f}"),
+        ("DISTANCE", f"{wrapped['distance']:,.1f} km"),
+        ("MOVING TIME", format_duration(wrapped["time_min"])),
+        ("ELEVATION", f"{int(round(wrapped['elevation'])):,} m"),
+    ]
+
+    sig = wrapped["signature_sport"]
+    peak = wrapped["peak_month"]
+    fav = wrapped["favorite_day"]
+    highlights = [
+        ("SIGNATURE SPORT", f"{sig['type']} · {sig['pct']:.0f}%"),
+        ("PEAK MONTH", f"{peak['short_label']} · {peak['effort']:,.1f}"),
+        ("FAVORITE DAY", f"{fav['day']} · {fav['count']}×"),
+        ("CLOSEST RIVAL", _format_rival_text(wrapped["closest_rival"])),
+    ]
+
+    kpi_svg: list[str] = []
+    for idx, (lbl, val) in enumerate(kpis):
+        x = 36 + idx * 184
+        kpi_svg.append(
+            f'<rect x="{x}" y="132" width="172" height="74" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>'
+            f'<text x="{x + 14}" y="156" font-size="11" font-weight="700" fill="#94a3b8" letter-spacing="0.8">{esc(lbl)}</text>'
+            f'<text x="{x + 14}" y="188" font-size="22" font-weight="800" fill="#f8fafc">{esc(val)}</text>'
+        )
+
+    hi_svg: list[str] = []
+    for idx, (lbl, val) in enumerate(highlights):
+        x = 36 + idx * 184
+        hi_svg.append(
+            f'<rect x="{x}" y="220" width="172" height="68" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>'
+            f'<text x="{x + 14}" y="243" font-size="10.5" font-weight="700" fill="#94a3b8" letter-spacing="0.7">{esc(lbl)}</text>'
+            f'<text x="{x + 14}" y="271" font-size="15" font-weight="700" fill="#f8fafc">{esc(val)}</text>'
+        )
+
+    monthly = wrapped["monthly_effort"]
+    max_m = max((v for _, v in monthly), default=0.0)
+    bar_svg: list[str] = []
+    for idx, (m_lbl, val) in enumerate(monthly):
+        x = 46 + idx * 59
+        bar_w = 42
+        max_h = 104.0
+        base_y = 434.0
+        if max_m > 0 and val > 0:
+            h = max(6.0, (val / max_m) * max_h)
+            is_peak = abs(val - max_m) < 1e-6
+            fill = team_color
+            opacity = "1.0" if is_peak else "0.58"
+            bar_svg.append(
+                f'<rect x="{x}" y="{base_y - h:.1f}" width="{bar_w}" height="{h:.1f}" '
+                f'rx="4" fill="{fill}" opacity="{opacity}"/>'
+            )
+            bar_svg.append(
+                f'<text x="{x + bar_w / 2:.1f}" y="{base_y - h - 6:.1f}" text-anchor="middle" '
+                f'font-size="10" font-weight="700" fill="#cbd5e1">{val:.0f}</text>'
+            )
+        else:
+            bar_svg.append(
+                f'<rect x="{x}" y="{base_y - 3:.1f}" width="{bar_w}" height="3" rx="1.5" fill="#334155"/>'
+            )
+        bar_svg.append(
+            f'<text x="{x + bar_w / 2:.1f}" y="454" text-anchor="middle" '
+            f'font-size="11" font-weight="600" fill="#94a3b8">{esc(m_lbl)}</text>'
+        )
+
+    footer_left = esc(
+        f"{wrapped['activities']} sessions · {wrapped['active_days']} active days · "
+        f"{wrapped['active_weeks']}/52 weeks"
+    )
+    footer_right = esc(_format_personal_scale_text(wrapped))
+
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="540" viewBox="0 0 800 540">
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="0" y="0" width="800" height="540" rx="16" fill="#0f172a"/>
+    <rect x="0" y="0" width="800" height="6" fill="{team_color}"/>
+    <text x="36" y="42" font-size="12" font-weight="700" fill="#94a3b8" letter-spacing="1.4">{year} YEAR IN REVIEW</text>
+    <text x="36" y="80" font-size="34" font-weight="800" fill="#f8fafc">{name}</text>
+    <circle cx="42" cy="103" r="5" fill="{team_color}"/>
+    <text x="54" y="108" font-size="14" font-weight="600" fill="#cbd5e1">{team_sub}</text>
+    <rect x="646" y="42" width="118" height="44" rx="22" fill="#1e293b" stroke="{team_color}" stroke-width="1.5"/>
+    <text x="705" y="70" text-anchor="middle" font-size="18" font-weight="800" fill="#f8fafc">{esc(rank_str)}</text>
+    {''.join(kpi_svg)}
+    {''.join(hi_svg)}
+    <rect x="36" y="302" width="728" height="172" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <text x="52" y="324" font-size="11" font-weight="700" fill="#94a3b8" letter-spacing="0.8">MONTHLY EFFORT</text>
+    {''.join(bar_svg)}
+    <line x1="36" y1="494" x2="764" y2="494" stroke="#334155" stroke-width="1"/>
+    <text x="36" y="518" font-size="12.5" font-weight="600" fill="#94a3b8">{footer_left}</text>
+    <text x="764" y="518" text-anchor="end" font-size="12.5" font-weight="700" fill="#cbd5e1">{footer_right}</text>
+  </g>
+</svg>
+"""
+
+
+def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
+    """Render the My Year personal Wrapped card and SVG download button."""
+    ranked_names = (
+        year_df.groupby("Name")
+        .agg(Effort=("Effort", "sum"), Dist=("Distance (km)", "sum"))
+        .sort_values(["Effort", "Dist", "Name"], ascending=[False, False, True])
+        .index.tolist()
+    )
+    if not ranked_names:
+        st.info(f"No athlete activity data for {year}.")
+        return
+
+    _, center_col, _ = st.columns([1, 5, 1])
+    with center_col:
+        selected_athlete = st.selectbox(
+            "Select Athlete",
+            options=ranked_names,
+            index=0,
+            key="yir_athlete_select",
+        )
+
+        wrapped = compute_personal_wrapped(year_df, selected_athlete, year)
+        if wrapped["empty"]:
+            st.info("No data available for this athlete.")
+            return
+
+        team = str(wrapped["team"])
+        team_color = TEAM_COLORS.get(team, "#1f77b4")
+        esc = html.escape
+
+        monthly = wrapped["monthly_effort"]
+        max_m = max((v for _, v in monthly), default=0.0)
+        bars_svg: list[str] = []
+        for idx, (m_lbl, val) in enumerate(monthly):
+            x = 6 + idx * 49
+            w = 34
+            max_h = 54.0
+            base_y = 64.0
+            if max_m > 0 and val > 0:
+                h = max(4.0, (val / max_m) * max_h)
+                is_peak = abs(val - max_m) < 1e-6
+                opacity = "1.0" if is_peak else "0.55"
+                bars_svg.append(
+                    f'<rect x="{x}" y="{base_y - h:.1f}" width="{w}" height="{h:.1f}" '
+                    f'rx="3" fill="{team_color}" opacity="{opacity}"/>'
+                )
+            else:
+                bars_svg.append(
+                    f'<rect x="{x}" y="{base_y - 3:.1f}" width="{w}" height="3" '
+                    f'rx="1.5" fill="rgba(128,128,128,0.22)"/>'
+                )
+            bars_svg.append(
+                f'<text x="{x + w / 2:.1f}" y="80" text-anchor="middle" '
+                f'font-size="10.5" font-weight="600" fill="currentColor" opacity="0.65">{esc(m_lbl)}</text>'
+            )
+
+        sig = wrapped["signature_sport"]
+        peak = wrapped["peak_month"]
+        fav = wrapped["favorite_day"]
+        rival_txt = _format_rival_text(wrapped["closest_rival"])
+        scale_txt = _format_personal_scale_text(wrapped)
+
+        card_html = f"""
+        <style>
+          .yir-wrap-card {{
+            max-width: 720px;
+            margin: 6px auto 0;
+            background: rgba(128, 128, 128, 0.07);
+            border: 1px solid rgba(128, 128, 128, 0.24);
+            border-radius: 14px;
+            padding: 20px 22px;
+            color: inherit;
+          }}
+          .yir-wrap-head {{
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            margin-bottom: 16px;
+          }}
+          .yir-wrap-name {{
+            font-size: 30px;
+            font-weight: 800;
+            line-height: 1.15;
+            margin: 2px 0 4px;
+          }}
+          .yir-wrap-team {{
+            font-size: 13px;
+            opacity: 0.78;
+            font-weight: 600;
+          }}
+          .yir-rank-pill {{
+            font-size: 16px;
+            font-weight: 800;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: rgba(128, 128, 128, 0.12);
+            white-space: nowrap;
+          }}
+          .yir-kpi-grid {{
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+            margin-bottom: 10px;
+          }}
+          .yir-cell {{
+            background: rgba(128, 128, 128, 0.07);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+            border-radius: 9px;
+            padding: 10px 12px;
+          }}
+          .yir-cell-lbl {{
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            opacity: 0.62;
+            margin-bottom: 4px;
+          }}
+          .yir-cell-val {{
+            font-size: 20px;
+            font-weight: 800;
+            line-height: 1.15;
+          }}
+          .yir-cell-val-sm {{
+            font-size: 14.5px;
+            font-weight: 700;
+            line-height: 1.25;
+          }}
+          .yir-strip-box {{
+            background: rgba(128, 128, 128, 0.06);
+            border: 1px solid rgba(128, 128, 128, 0.18);
+            border-radius: 9px;
+            padding: 10px 12px 8px;
+            margin-bottom: 12px;
+          }}
+          .yir-wrap-foot {{
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 6px 12px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(128, 128, 128, 0.2);
+            font-size: 12.5px;
+            opacity: 0.82;
+            font-weight: 600;
+          }}
+          @media (max-width: 600px) {{
+            .yir-kpi-grid {{
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+            .yir-wrap-name {{
+              font-size: 25px;
+            }}
+          }}
+        </style>
+        <div class="yir-wrap-card" style="border-top: 4px solid {team_color};">
+          <div class="yir-wrap-head">
+            <div>
+              <div class="yir-kicker">{year} Year in Review</div>
+              <div class="yir-wrap-name">{esc(str(wrapped['name']))}</div>
+              <div class="yir-wrap-team">
+                <span class="yir-dot" style="background:{team_color};"></span>
+                Team {esc(team)} · {wrapped['team_share_pct']:.1f}% of team effort
+              </div>
+            </div>
+            <div class="yir-rank-pill" style="border: 1.5px solid {team_color};">
+              #{wrapped['rank']} / {wrapped['total_athletes']}
+            </div>
+          </div>
+
+          <div class="yir-kpi-grid">
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Effort</div>
+              <div class="yir-cell-val">{wrapped['effort']:,.1f}</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Distance</div>
+              <div class="yir-cell-val">{wrapped['distance']:,.1f} km</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Moving Time</div>
+              <div class="yir-cell-val">{esc(format_duration(wrapped['time_min']))}</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Elevation</div>
+              <div class="yir-cell-val">{int(round(wrapped['elevation'])):,} m</div>
+            </div>
+          </div>
+
+          <div class="yir-kpi-grid">
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Signature Sport</div>
+              <div class="yir-cell-val-sm">{esc(sig['type'])} · {sig['pct']:.0f}%</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Peak Month</div>
+              <div class="yir-cell-val-sm">{esc(peak['short_label'])} · {peak['effort']:,.1f}</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Favorite Day</div>
+              <div class="yir-cell-val-sm">{esc(fav['day'])} · {fav['count']}×</div>
+            </div>
+            <div class="yir-cell">
+              <div class="yir-cell-lbl">Closest Rival</div>
+              <div class="yir-cell-val-sm">{esc(rival_txt)}</div>
+            </div>
+          </div>
+
+          <div class="yir-strip-box">
+            <div class="yir-cell-lbl" style="margin-bottom:6px;">Monthly Effort</div>
+            <svg viewBox="0 0 594 86" style="width:100%;height:auto;display:block;">
+              {''.join(bars_svg)}
+            </svg>
+          </div>
+
+          <div class="yir-wrap-foot">
+            <span>{wrapped['activities']} sessions · {wrapped['active_days']} active days · {wrapped['active_weeks']}/52 weeks</span>
+            <span>{esc(scale_txt)}</span>
+          </div>
+        </div>
+        """
+        st.html(card_html)
+
+        svg_str = build_personal_wrapped_svg(wrapped)
+        safe_slug = re.sub(r"[^a-z0-9]+", "_", selected_athlete.lower()).strip("_") or "athlete"
+        st.download_button(
+            "Download Card (SVG)",
+            data=svg_str,
+            file_name=f"{safe_slug}_{year}_wrapped.svg",
+            mime="image/svg+xml",
+            width="stretch",
+        )
+
+
 def render_year_in_review_tab(df: pd.DataFrame, today: datetime.date) -> None:
     """Render the Year in Review tab with Group Recap and My Year views."""
     available_years = sorted(df["Date"].dt.year.dropna().astype(int).unique(), reverse=True)
@@ -1007,6 +1369,6 @@ def render_year_in_review_tab(df: pd.DataFrame, today: datetime.date) -> None:
         return
 
     if subview == "My Year":
-        st.info("Personal Wrapped card coming next.")
+        _render_my_year_view(year_df, int(selected_year))
     else:
         _render_group_recap_view(year_df, int(selected_year))
