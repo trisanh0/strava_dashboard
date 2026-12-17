@@ -1,5 +1,5 @@
 """
-Data Manager - Handles data loading, transformation, and summarization.
+Data Manager - Handles loading and cleaning activity data from the Google Sheet.
 """
 
 import pandas as pd
@@ -30,40 +30,4 @@ def load_data() -> pd.DataFrame:
     except Exception as e:
         st.error(f"Error loading data: {e}")
         return pd.DataFrame()
-
-
-# --- Data Summarization ---
-def get_data_summary(dataframe: pd.DataFrame) -> str:
-    """Create a concise text summary of the dataframe for AI consumption."""
-    if dataframe.empty:
-        return "No activity data available."
-
-    total_km = dataframe["Distance (km)"].sum()
-    total_effort = dataframe["Effort"].sum()
-    total_elevation = dataframe["Elevation (m)"].sum()
-    total_time_min = dataframe["Time (min)"].sum()
-
-    indiv_stats = dataframe.groupby("Name")["Effort"].sum().sort_values(ascending=False)
-    top_performers = indiv_stats.head(5).to_dict()
-    bottom_performers = indiv_stats.tail(5).to_dict()
-
-    recent_activities = (
-        dataframe.sort_values("Date", ascending=False)
-        .head(10)[["Name", "Type", "Distance (km)", "Date"]]
-        .to_dict(orient="records")
-    )
-
-    return f"""
-Overall Stats:
-- Total Distance: {total_km:.1f} km
-- Total Effort: {total_effort:.1f}
-- Total Elevation: {total_elevation:.0f} m
-- Total Time: {total_time_min:.0f} mins
-
-Leaderboard (Top 5): {top_performers}
-Leaderboard (Bottom 5): {bottom_performers}
-
-Recent Specific Activities:
-{recent_activities}
-"""
 

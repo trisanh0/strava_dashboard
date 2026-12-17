@@ -1,9 +1,8 @@
 """
-Year in Review tab view: Group Recap (podium, tangible scale visuals, season story)
-and My Year (personal Wrapped summary card + SVG export).
+Year in Review tab view: Group Recap (podium, In Context visuals, season story)
+and My Year (personal Wrapped summary card + clipboard summary).
 """
 
-import datetime
 import hashlib
 import html
 import json
@@ -21,7 +20,7 @@ from utils.metrics import (
     compute_monthly_team_results,
     compute_monthly_team_volume,
     compute_personal_wrapped,
-    compute_team_sport_dna,
+    compute_team_sport_breakdown,
     compute_yearly_podium,
     format_duration,
     get_distance_journey_milestones,
@@ -272,11 +271,6 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
       }}
       .yir-podium-first .yir-podium-name {{
         font-size: 22px;
-      }}
-      .yir-podium-team {{
-        font-size: 12px;
-        opacity: 0.75;
-        margin-top: 2px;
       }}
       .yir-podium-block {{
         background: rgba(128, 128, 128, 0.08);
@@ -936,30 +930,30 @@ def _render_monthly_volume_chart(year_df: pd.DataFrame, year: int) -> None:
     st.altair_chart((bars + labels).properties(height=280), width="stretch")
 
 
-def _render_team_sport_dna_chart(year_df: pd.DataFrame) -> None:
+def _render_team_sport_breakdown_chart(year_df: pd.DataFrame) -> None:
     """Render horizontal grouped bar chart comparing team effort share by sport."""
     st.markdown("**Effort by Sport (% of Team)**")
-    dna = compute_team_sport_dna(year_df)
-    if dna.empty:
+    breakdown = compute_team_sport_breakdown(year_df)
+    if breakdown.empty:
         st.info("No effort-bearing sports logged.")
         return
 
     sport_order = (
-        dna.groupby("Type")["TotalSportEffort"]
+        breakdown.groupby("Type")["TotalSportEffort"]
         .first()
         .sort_values(ascending=False)
         .index.tolist()
     )
-    teams_present = sorted(dna["Team"].unique())
-    max_pct = float(dna["EffortPct"].max())
+    teams_present = sorted(breakdown["Team"].unique())
+    max_pct = float(breakdown["EffortPct"].max())
     x_max = min(115.0, max_pct * 1.24) if max_pct > 0 else 100.0
 
-    dna = dna.copy()
-    dna["PctLabel"] = dna["EffortPct"].map(
+    breakdown = breakdown.copy()
+    breakdown["PctLabel"] = breakdown["EffortPct"].map(
         lambda v: "<1%" if 0 < v < 0.5 else f"{v:.0f}%"
     )
 
-    base = alt.Chart(dna).encode(
+    base = alt.Chart(breakdown).encode(
         x=alt.X(
             "EffortPct:Q",
             axis=None,
@@ -1114,16 +1108,16 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
 
 
 def _render_season_story_section(year_df: pd.DataFrame, year: int) -> None:
-    """Render the Season Story section (monthly winner strip, volume, sport DNA, rank bump)."""
+    """Render the Season Story section (monthly winner strip, volume, sport breakdown, rank bump)."""
     st.subheader("Season Story")
     _render_monthly_winner_strip(year_df, year)
     st.write("")
 
-    col_vol, col_dna = st.columns(2)
+    col_vol, col_sport = st.columns(2)
     with col_vol:
         _render_monthly_volume_chart(year_df, year)
-    with col_dna:
-        _render_team_sport_dna_chart(year_df)
+    with col_sport:
+        _render_team_sport_breakdown_chart(year_df)
 
     st.write("")
     _render_rank_bump_chart(year_df, year)
@@ -1499,7 +1493,7 @@ def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
         )
 
 
-def render_year_in_review_tab(df: pd.DataFrame, today: datetime.date) -> None:
+def render_year_in_review_tab(df: pd.DataFrame) -> None:
     """Render the Year in Review tab with Group Recap and My Year views."""
     available_years = sorted(df["Date"].dt.year.dropna().astype(int).unique(), reverse=True)
     if not available_years:

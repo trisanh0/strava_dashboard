@@ -1,7 +1,5 @@
 streamlit
 pandas
 altair
-matplotlib
 numpy
-scipy
-python-dotenv
+pydeck

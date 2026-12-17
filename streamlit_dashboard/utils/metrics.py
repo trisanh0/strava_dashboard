@@ -12,7 +12,6 @@ import pandas as pd
 from config import (
     COMPETITION_START_DATE,
     DISTANCE_LANDMARKS,
-    ELEVATION_LANDMARKS,
     N_SIMULATIONS,
     TEAM_COLORS,
     TIMEZONE,
@@ -310,38 +309,6 @@ def run_monte_carlo_simulation(
     return win_probs
 
 
-def match_distance_landmark(distance_km: float, min_km: float = 0.0) -> dict:
-    """Return the closest distance landmark from Auckland to distance_km."""
-    dist = float(distance_km)
-    candidates = [lm for lm in DISTANCE_LANDMARKS if lm["km"] >= min_km]
-    if not candidates:
-        candidates = DISTANCE_LANDMARKS
-    best = min(candidates, key=lambda lm: abs(lm["km"] - dist))
-    return {
-        "name": best["name"],
-        "country": best["country"],
-        "lat": best["lat"],
-        "lon": best["lon"],
-        "km": best["km"],
-        "diff_km": dist - best["km"],
-        "ratio": (dist / best["km"]) if best["km"] > 0 else 0.0,
-    }
-
-
-def match_elevation_landmark(elevation_m: float) -> dict | None:
-    """Return the best matching elevation landmark for elevation_m, or None if <= 0."""
-    elev = float(elevation_m)
-    if elev <= 0:
-        return None
-    eligible = [(name, m) for name, m in ELEVATION_LANDMARKS if m <= elev]
-    name, meters = eligible[-1] if eligible else ELEVATION_LANDMARKS[0]
-    return {
-        "name": name,
-        "meters": meters,
-        "multiple": elev / meters,
-    }
-
-
 def get_distance_journey_milestones(distance_km: float) -> dict:
     """Return reached landmarks, current milestone, next stop, and up to 4 spaced waypoints."""
     dist = max(0.0, float(distance_km))
@@ -455,17 +422,15 @@ def compute_monthly_team_results(year_df: pd.DataFrame, year: int) -> pd.DataFra
 
 
 def compute_yearly_podium(year_df: pd.DataFrame) -> dict:
-    """Compute team standings, monthly win counts, top 3 podium, and 4th+ standings."""
+    """Compute team standings, top 3 podium, and 4th+ standings."""
     if year_df.empty:
         return {
             "teams": pd.DataFrame(),
             "margin": 0.0,
-            "monthly_team_wins": {},
             "top3": pd.DataFrame(),
             "rest": pd.DataFrame(),
         }
 
-    year = int(year_df["Date"].dt.year.mode().iloc[0])
     teams_df = (
         year_df.groupby("Team")
         .agg(
@@ -483,12 +448,6 @@ def compute_yearly_podium(year_df: pd.DataFrame) -> dict:
         if len(teams_df) >= 2
         else float(teams_df.iloc[0]["Effort"])
     )
-
-    monthly_results = compute_monthly_team_results(year_df, year)
-    monthly_team_wins = {t: 0 for t in teams_df["Team"]}
-    for w in monthly_results["Winner"].dropna():
-        if w in monthly_team_wins:
-            monthly_team_wins[w] += 1
 
     indiv_df = (
         year_df.groupby(["Name", "Team"])
@@ -508,7 +467,6 @@ def compute_yearly_podium(year_df: pd.DataFrame) -> dict:
     return {
         "teams": teams_df,
         "margin": margin,
-        "monthly_team_wins": monthly_team_wins,
         "top3": indiv_df.iloc[:3].copy(),
         "rest": indiv_df.iloc[3:].copy(),
     }
@@ -539,8 +497,6 @@ def compute_monthly_group_volume(year_df: pd.DataFrame, year: int) -> pd.DataFra
 
     out = agg.reset_index().rename(columns={"index": "Month", "MonthKey": "Month"})
     out["MonthLabel"] = pd.to_datetime(out["Month"] + "-01").dt.strftime("%b")
-    max_effort = float(out["Effort"].max()) if not out.empty else 0.0
-    out["IsPeak"] = (out["Effort"] == max_effort) & (max_effort > 0)
     return out
 
 
@@ -567,7 +523,7 @@ def compute_monthly_team_volume(year_df: pd.DataFrame, year: int) -> pd.DataFram
     return agg
 
 
-def compute_team_sport_dna(year_df: pd.DataFrame) -> pd.DataFrame:
+def compute_team_sport_breakdown(year_df: pd.DataFrame) -> pd.DataFrame:
     """Return % of team effort per sport (excluding 0-effort sports), ordered by total effort."""
     if year_df.empty:
         return pd.DataFrame()
@@ -674,9 +630,6 @@ def compute_personal_wrapped(
     team_effort = float(year_df[year_df["Team"] == team]["Effort"].sum())
     team_share_pct = (effort / team_effort * 100.0) if team_effort > 0 else 0.0
 
-    group_dist = float(year_df["Distance (km)"].sum())
-    group_dist_share_pct = (distance / group_dist * 100.0) if group_dist > 0 else 0.0
-
     streaks = compute_streaks(
         athlete_df["Date"], datetime.date(year, 12, 31)
     )
@@ -766,14 +719,10 @@ def compute_personal_wrapped(
         "activities": activities,
         "active_days": streaks["active_days"],
         "active_weeks": streaks["active_weeks"],
-        "longest_week_streak": streaks["longest_week_streak"],
         "team_share_pct": team_share_pct,
-        "group_dist_share_pct": group_dist_share_pct,
         "signature_sport": signature_sport,
         "peak_month": peak_month,
         "favorite_day": favorite_day,
         "closest_rival": closest_rival,
         "monthly_effort": monthly_effort,
-        "distance_landmark": match_distance_landmark(distance),
-        "elevation_landmark": match_elevation_landmark(elevation),
     }

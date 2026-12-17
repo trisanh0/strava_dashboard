@@ -190,7 +190,7 @@ def main() -> None:
     )
 
     with tab_yir:
-        render_year_in_review_tab(df, today)
+        render_year_in_review_tab(df)
 
     with tab_overview:
         render_overview_tab(df, filtered_df, date_range, is_full_group, today)

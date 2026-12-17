@@ -85,13 +85,3 @@ DISTANCE_LANDMARKS = [
     {"name": "New Delhi", "country": "India", "lat": 28.6139, "lon": 77.2090, "km": 12488},
     {"name": "Dubai", "country": "UAE", "lat": 25.2048, "lon": 55.2708, "km": 14202},
 ]
-
-ELEVATION_LANDMARKS = [
-    ("Mt Eden", 196),
-    ("Rangitoto", 260),
-    ("Sky Tower", 328),
-    ("Mt Taranaki", 2518),
-    ("Mt Ruapehu", 2797),
-    ("Aoraki / Mt Cook", 3724),
-    ("Mt Everest", 8849),
-]
