@@ -5,11 +5,11 @@ and My Year (personal Wrapped summary card + SVG export).
 
 import datetime
 import html
+import json
 import math
 
 import altair as alt
 import pandas as pd
-import pydeck as pdk
 import streamlit as st
 
 from config import AUCKLAND_COORDS, EVEREST_HEIGHT_M, TEAM_COLORS
@@ -420,7 +420,7 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
 
 
 def _render_distance_map(total_km: float) -> None:
-    """Render a full-width dark 2D PyDeck great-circle map from Auckland to the closest city."""
+    """Render a full-width interactive 3D MapLibre globe from Auckland to the closest city."""
     lm = match_distance_landmark(total_km)
     akl_lat, akl_lon = AUCKLAND_COORDS
     dst_lat, dst_lon = lm["lat"], lm["lon"]
@@ -434,83 +434,192 @@ def _render_distance_map(total_km: float) -> None:
     lon_span = abs(akl_lon - dst_lon)
     lat_span = abs(akl_lat - dst_lat) * 1.4
     max_span = max(lon_span, lat_span, 0.08)
-    zoom = max(1.4, min(10.5, math.log2(185.0 / max_span)))
+    zoom = max(1.1, min(6.5, math.log2(145.0 / max_span)))
 
-    route_df = pd.DataFrame(
-        [
+    route_coords = _great_circle_points(akl_lat, akl_lon, dst_lat, dst_lon, n=64)
+    payload = {
+        "style": CARTO_DARK_STYLE,
+        "center": [center_lon, center_lat],
+        "zoom": zoom,
+        "route": route_coords,
+        "points": [
             {
-                "path": _great_circle_points(akl_lat, akl_lon, dst_lat, dst_lon, n=64),
-                "label": f"Auckland → {lm['name']} ({lm['km']:,} km)",
-            }
-        ]
-    )
-    points_df = pd.DataFrame(
-        [
-            {
-                "name": "Auckland",
-                "lat": akl_lat,
                 "lon": akl_lon,
-                "color": [56, 189, 248, 255],
+                "lat": akl_lat,
+                "color": "#38bdf8",
                 "label": "Auckland",
             },
             {
-                "name": lm["name"],
-                "lat": dst_lat,
                 "lon": dst_lon,
-                "color": [248, 250, 252, 255],
+                "lat": dst_lat,
+                "color": "#f8fafc",
                 "label": f"{lm['name']} ({lm['km']:,} km)",
             },
-        ]
-    )
+        ],
+    }
+    payload_json = json.dumps(payload).replace("</", "<\\/")
 
-    path_layer = pdk.Layer(
-        "PathLayer",
-        data=route_df,
-        get_path="path",
-        get_color=[56, 189, 248, 235],
-        width_units="'pixels'",
-        width_min_pixels=3,
-        get_width=3,
-        pickable=True,
-    )
-    dot_layer = pdk.Layer(
-        "ScatterplotLayer",
-        data=points_df,
-        get_position="[lon, lat]",
-        get_fill_color="color",
-        get_line_color=[15, 23, 42, 240],
-        line_width_min_pixels=2,
-        stroked=True,
-        radius_min_pixels=6,
-        radius_max_pixels=9,
-        pickable=True,
-    )
-    text_layer = pdk.Layer(
-        "TextLayer",
-        data=points_df,
-        get_position="[lon, lat]",
-        get_text="label",
-        get_size=13,
-        get_color=[248, 250, 252, 245],
-        get_background_color=[15, 23, 42, 215],
-        background=True,
-        background_padding=[6, 3, 6, 3],
-        get_pixel_offset=[0, 18],
-        get_alignment_baseline="'top'",
-    )
+    globe_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.css" />
+      <script src="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.js"></script>
+      <style>
+        html, body {{
+          margin: 0;
+          padding: 0;
+          background: transparent;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }}
+        .globe-wrap {{
+          position: relative;
+          width: 100%;
+          height: 380px;
+          border-radius: 10px;
+          overflow: hidden;
+          border: 1px solid rgba(148, 163, 184, 0.22);
+          background: radial-gradient(circle at 50% 50%, #131c2e 0%, #0b0f17 72%);
+        }}
+        #globe-map {{
+          width: 100%;
+          height: 100%;
+        }}
+        .reset-btn {{
+          position: absolute;
+          top: 10px;
+          left: 10px;
+          z-index: 10;
+          background: rgba(15, 23, 42, 0.85);
+          color: #f8fafc;
+          border: 1px solid rgba(148, 163, 184, 0.35);
+          border-radius: 6px;
+          padding: 5px 10px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }}
+        .reset-btn:hover {{
+          background: rgba(30, 41, 59, 0.95);
+        }}
+        .city-pill {{
+          background: rgba(15, 23, 42, 0.88);
+          color: #f8fafc;
+          border: 1px solid rgba(148, 163, 184, 0.35);
+          border-radius: 5px;
+          padding: 2px 7px;
+          font-size: 12px;
+          font-weight: 600;
+          white-space: nowrap;
+          pointer-events: none;
+        }}
+      </style>
+    </head>
+    <body>
+      <div class="globe-wrap">
+        <button id="reset-view" class="reset-btn" type="button">Reset view</button>
+        <div id="globe-map"></div>
+      </div>
+      <script>
+        const cfg = {payload_json};
+        const map = new maplibregl.Map({{
+          container: 'globe-map',
+          style: cfg.style,
+          center: cfg.center,
+          zoom: cfg.zoom,
+          pitch: 15,
+          bearing: 0,
+          attributionControl: true
+        }});
+        map.addControl(new maplibregl.NavigationControl({{ showCompass: false }}), 'top-right');
 
-    deck = pdk.Deck(
-        layers=[path_layer, dot_layer, text_layer],
-        initial_view_state=pdk.ViewState(
-            latitude=center_lat,
-            longitude=center_lon,
-            zoom=zoom,
-            pitch=0,
-        ),
-        map_style=CARTO_DARK_STYLE,
-        tooltip={"text": "{label}"},
-    )
-    st.pydeck_chart(deck, width="stretch", height=340)
+        document.getElementById('reset-view').addEventListener('click', () => {{
+          map.flyTo({{
+            center: cfg.center,
+            zoom: cfg.zoom,
+            pitch: 15,
+            bearing: 0,
+            duration: 900
+          }});
+        }});
+
+        map.on('style.load', () => {{
+          map.setProjection({{ type: 'globe' }});
+
+          map.addSource('route', {{
+            type: 'geojson',
+            data: {{
+              type: 'Feature',
+              geometry: {{
+                type: 'LineString',
+                coordinates: cfg.route
+              }}
+            }}
+          }});
+
+          map.addLayer({{
+            id: 'route-glow',
+            type: 'line',
+            source: 'route',
+            layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
+            paint: {{
+              'line-color': '#38bdf8',
+              'line-width': 7,
+              'line-opacity': 0.25
+            }}
+          }});
+
+          map.addLayer({{
+            id: 'route-line',
+            type: 'line',
+            source: 'route',
+            layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
+            paint: {{
+              'line-color': '#38bdf8',
+              'line-width': 3,
+              'line-opacity': 0.95
+            }}
+          }});
+
+          map.addSource('endpoints', {{
+            type: 'geojson',
+            data: {{
+              type: 'FeatureCollection',
+              features: cfg.points.map((pt) => ({{
+                type: 'Feature',
+                properties: {{ color: pt.color, label: pt.label }},
+                geometry: {{ type: 'Point', coordinates: [pt.lon, pt.lat] }}
+              }}))
+            }}
+          }});
+
+          map.addLayer({{
+            id: 'endpoint-dots',
+            type: 'circle',
+            source: 'endpoints',
+            paint: {{
+              'circle-radius': 5.5,
+              'circle-color': ['get', 'color'],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#0f172a'
+            }}
+          }});
+
+          cfg.points.forEach((pt) => {{
+            const el = document.createElement('div');
+            el.className = 'city-pill';
+            el.textContent = pt.label;
+            new maplibregl.Marker({{ element: el, anchor: 'top', offset: [0, 10] }})
+              .setLngLat([pt.lon, pt.lat])
+              .addTo(map);
+          }});
+        }});
+      </script>
+    </body>
+    </html>
+    """
+    st.iframe(globe_html, width="stretch", height=390)
 
 
 def _build_everest_svg(total_elevation_m: float) -> str:
@@ -590,8 +699,34 @@ def _render_everest_card(total_elevation_m: float) -> None:
         st.image(_build_everest_svg(total_elevation_m), width="stretch")
 
 
+def _sun_svg_group(
+    cx: float,
+    cy: float,
+    color: str,
+    clip_id: str | None = None,
+) -> str:
+    """Return an SVG group drawing a little sun icon (circle + 8 short rays)."""
+    r_core = 3.5
+    r_in = 5.3
+    r_out = 7.9
+    parts = [f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r_core:.1f}" fill="{color}"/>']
+    for k in range(8):
+        ang = k * math.pi / 4.0
+        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        x1 = cx + r_in * cos_a
+        y1 = cy + r_in * sin_a
+        x2 = cx + r_out * cos_a
+        y2 = cy + r_out * sin_a
+        parts.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+            f'stroke="{color}" stroke-width="1.6" stroke-linecap="round"/>'
+        )
+    clip_attr = f' clip-path="url(#{clip_id})"' if clip_id else ""
+    return f"<g{clip_attr}>{''.join(parts)}</g>"
+
+
 def _build_moving_time_svg(total_time_min: float) -> str:
-    """Build a standalone XML SVG of a 24-hour day-block grid."""
+    """Build a standalone XML SVG of a 24-hour sun-icon grid."""
     total_days = max(0.0, (total_time_min / 60.0) / 24.0)
     grid_days = max(30, math.ceil(total_days / 15.0) * 15) if total_days > 60 else 60
 
@@ -604,38 +739,45 @@ def _build_moving_time_svg(total_time_min: float) -> str:
     svg_w = pad_x * 2 + cols * cell + (cols - 1) * gap
     svg_h = pad_y * 2 + rows * cell + (rows - 1) * gap
 
-    rects: list[str] = []
+    defs: list[str] = []
+    icons: list[str] = []
+    muted_color = "rgba(148,163,184,0.28)"
+    gold_color = "#fbbf24"
+
     for idx in range(grid_days):
         r = idx // cols
         c = idx % cols
         x = pad_x + c * (cell + gap)
         y = pad_y + r * (cell + gap)
-        rects.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" '
-            f'rx="3" fill="rgba(148,163,184,0.18)" stroke="rgba(148,163,184,0.35)" stroke-width="0.7"/>'
-        )
+        cx = x + cell / 2.0
+        cy = y + cell / 2.0
+
         fill_frac = min(1.0, max(0.0, total_days - idx))
         if fill_frac >= 0.999:
-            rects.append(
-                f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" '
-                f'rx="3" fill="#2dd4bf" opacity="0.92"/>'
-            )
+            icons.append(_sun_svg_group(cx, cy, gold_color))
         elif fill_frac > 0.02:
-            rects.append(
-                f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell * fill_frac:.2f}" height="{cell}" '
-                f'rx="2" fill="#2dd4bf" opacity="0.92"/>'
+            clip_id = f"partial-sun-{idx}"
+            defs.append(
+                f'<clipPath id="{clip_id}">'
+                f'<rect x="{x:.2f}" y="{y:.2f}" width="{cell * fill_frac:.2f}" height="{cell:.2f}"/>'
+                f"</clipPath>"
             )
+            icons.append(_sun_svg_group(cx, cy, muted_color))
+            icons.append(_sun_svg_group(cx, cy, gold_color, clip_id=clip_id))
+        else:
+            icons.append(_sun_svg_group(cx, cy, muted_color))
 
+    defs_block = f"<defs>{''.join(defs)}</defs>" if defs else ""
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{int(round(svg_w))}" '
         f'height="{int(round(svg_h))}" viewBox="0 0 {svg_w:.1f} {svg_h:.1f}">'
-        f"{''.join(rects)}</svg>"
+        f"{defs_block}{''.join(icons)}</svg>"
     )
 
 
 def _render_moving_time_card(total_time_min: float) -> None:
-    """Render the Moving Time card with 24h day-block grid SVG via st.image."""
+    """Render the Moving Time card with 24h sun-icon grid SVG via st.image."""
     total_hours = total_time_min / 60.0
     total_days = total_hours / 24.0
     with st.container(border=True):
@@ -647,7 +789,7 @@ def _render_moving_time_card(total_time_min: float) -> None:
               </div>
               <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 4px;">
                 <span style="font-size:22px;font-weight:800;">{total_days:.1f} days</span>
-                <span style="font-size:12px;opacity:0.7;">{total_hours:,.0f} hours total · each square = 24 hours</span>
+                <span style="font-size:12px;opacity:0.7;">{total_hours:,.0f} hours total · each sun = 24 hours</span>
               </div>
             </div>
             """
