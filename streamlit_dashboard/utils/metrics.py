@@ -342,6 +342,65 @@ def match_elevation_landmark(elevation_m: float) -> dict | None:
     }
 
 
+def get_distance_journey_milestones(distance_km: float) -> dict:
+    """Return reached landmarks, current milestone, next stop, and up to 4 spaced waypoints."""
+    dist = max(0.0, float(distance_km))
+    reached = [dict(lm) for lm in DISTANCE_LANDMARKS if lm["km"] <= dist]
+    unreached = [dict(lm) for lm in DISTANCE_LANDMARKS if lm["km"] > dist]
+
+    current = reached[-1] if reached else dict(DISTANCE_LANDMARKS[0])
+    if not reached:
+        next_stop = dict(DISTANCE_LANDMARKS[1]) if len(DISTANCE_LANDMARKS) > 1 else None
+    else:
+        next_stop = unreached[0] if unreached else None
+
+    prior = reached[:-1]
+    waypoints: list[dict] = []
+    if prior and current["km"] > 0:
+        preferred = {
+            "Wellington",
+            "Christchurch",
+            "Sydney",
+            "Melbourne",
+            "Cairns",
+            "Perth",
+            "Singapore",
+            "Tokyo",
+            "Bangkok",
+            "New Delhi",
+        }
+        min_gap = current["km"] * 0.14
+        used_names: set[str] = set()
+        for frac in (0.2, 0.4, 0.6, 0.8):
+            target = frac * current["km"]
+            candidates = [
+                lm
+                for lm in prior
+                if lm["name"] not in used_names
+                and lm["km"] >= min_gap
+                and (current["km"] - lm["km"]) >= min_gap
+                and all(abs(lm["km"] - w["km"]) >= min_gap for w in waypoints)
+            ]
+            if not candidates:
+                continue
+            pick = min(
+                candidates,
+                key=lambda lm: (
+                    abs(lm["km"] - target)
+                    - (current["km"] * 0.06 if lm["name"] in preferred else 0.0)
+                ),
+            )
+            waypoints.append(pick)
+            used_names.add(pick["name"])
+
+    return {
+        "reached": reached,
+        "current": current,
+        "next_stop": next_stop,
+        "waypoints": waypoints,
+    }
+
+
 def compute_monthly_team_results(year_df: pd.DataFrame, year: int) -> pd.DataFrame:
     """Compute month-by-month team totals, winner, and margin across all 12 months."""
     all_months = [f"{year}-{m:02d}" for m in range(1, 13)]

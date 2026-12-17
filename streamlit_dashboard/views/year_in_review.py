@@ -5,11 +5,11 @@ and My Year (personal Wrapped summary card + SVG export).
 
 import datetime
 import html
-import json
 import math
 
 import altair as alt
 import pandas as pd
+import pydeck as pdk
 import streamlit as st
 
 from config import AUCKLAND_COORDS, EVEREST_HEIGHT_M, TEAM_COLORS
@@ -22,40 +22,11 @@ from utils.metrics import (
     compute_team_sport_dna,
     compute_yearly_podium,
     format_duration,
-    match_distance_landmark,
+    get_distance_journey_milestones,
     team_color_scale,
 )
 
 CARTO_DARK_STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
-
-
-def _great_circle_points(
-    lat1: float, lon1: float, lat2: float, lon2: float, n: int = 64
-) -> list[list[float]]:
-    """Return [lon, lat] coordinates along the great-circle path between two points."""
-    phi1, lam1 = math.radians(lat1), math.radians(lon1)
-    phi2, lam2 = math.radians(lat2), math.radians(lon2)
-    x1 = math.cos(phi1) * math.cos(lam1)
-    y1 = math.cos(phi1) * math.sin(lam1)
-    z1 = math.sin(phi1)
-    x2 = math.cos(phi2) * math.cos(lam2)
-    y2 = math.cos(phi2) * math.sin(lam2)
-    z2 = math.sin(phi2)
-    dot = max(-1.0, min(1.0, x1 * x2 + y1 * y2 + z1 * z2))
-    omega = math.acos(dot)
-    if omega < 1e-6:
-        return [[lon1, lat1], [lon2, lat2]]
-    sin_omega = math.sin(omega)
-    pts: list[list[float]] = []
-    for i in range(n):
-        t = i / (n - 1)
-        a = math.sin((1.0 - t) * omega) / sin_omega
-        b = math.sin(t * omega) / sin_omega
-        x = a * x1 + b * x2
-        y = a * y1 + b * y2
-        z = a * z1 + b * z2
-        pts.append([math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, math.hypot(x, y)))])
-    return pts
 
 
 def _clip_polygon_bottom(
@@ -420,206 +391,195 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
 
 
 def _render_distance_map(total_km: float) -> None:
-    """Render a full-width interactive 3D MapLibre globe from Auckland to the closest city."""
-    lm = match_distance_landmark(total_km)
-    akl_lat, akl_lon = AUCKLAND_COORDS
-    dst_lat, dst_lon = lm["lat"], lm["lon"]
+    """Render a tilted 3D PyDeck flight-arc journey map from Auckland through milestones."""
+    milestones = get_distance_journey_milestones(total_km)
+    current = milestones["current"]
+    next_stop = milestones["next_stop"]
+    waypoints = milestones["waypoints"]
 
-    st.markdown(
-        f"**{total_km:,.0f} km** total — roughly Auckland to {lm['name']} ({lm['km']:,} km)"
+    akl_lat, akl_lon = AUCKLAND_COORDS
+    dst_lat, dst_lon = current["lat"], current["lon"]
+
+    header = f"**{total_km:,.0f} km** total — passed {current['name']} ({current['km']:,} km)"
+    if next_stop is not None:
+        header += f" · {max(0.0, next_stop['km'] - total_km):,.0f} km to {next_stop['name']}"
+    st.markdown(header)
+
+    lats = [akl_lat, dst_lat]
+    lons = [akl_lon, dst_lon]
+    if next_stop is not None:
+        lats.append(next_stop["lat"])
+        lons.append(next_stop["lon"])
+
+    center_lat = (min(lats) + max(lats)) / 2.0
+    center_lon = (min(lons) + max(lons)) / 2.0
+    lon_span = max(lons) - min(lons)
+    lat_span = (max(lats) - min(lats)) * 1.4
+    max_span = max(lon_span, lat_span, 0.08)
+    zoom = max(1.4, min(10.5, math.log2(180.0 / max_span)))
+
+    layers = []
+
+    primary_arc_df = pd.DataFrame(
+        [
+            {
+                "src_lat": akl_lat,
+                "src_lon": akl_lon,
+                "dst_lat": dst_lat,
+                "dst_lon": dst_lon,
+                "tooltip": f"Auckland → {current['name']} ({current['km']:,} km)",
+            }
+        ]
+    )
+    layers.append(
+        pdk.Layer(
+            "ArcLayer",
+            data=primary_arc_df,
+            get_source_position="[src_lon, src_lat]",
+            get_target_position="[dst_lon, dst_lat]",
+            get_source_color=[56, 189, 248, 230],
+            get_target_color=[248, 250, 252, 245],
+            get_width=4,
+            great_circle=True,
+            pickable=True,
+        )
     )
 
-    center_lat = (akl_lat + dst_lat) / 2.0
-    center_lon = (akl_lon + dst_lon) / 2.0
-    lon_span = abs(akl_lon - dst_lon)
-    lat_span = abs(akl_lat - dst_lat) * 1.4
-    max_span = max(lon_span, lat_span, 0.08)
-    zoom = max(1.1, min(6.5, math.log2(145.0 / max_span)))
+    if next_stop is not None:
+        next_arc_df = pd.DataFrame(
+            [
+                {
+                    "src_lat": akl_lat,
+                    "src_lon": akl_lon,
+                    "dst_lat": next_stop["lat"],
+                    "dst_lon": next_stop["lon"],
+                    "tooltip": (
+                        f"Next stop: {next_stop['name']} ({next_stop['km']:,} km · "
+                        f"{max(0.0, next_stop['km'] - total_km):,.0f} km to go)"
+                    ),
+                }
+            ]
+        )
+        layers.append(
+            pdk.Layer(
+                "ArcLayer",
+                data=next_arc_df,
+                get_source_position="[src_lon, src_lat]",
+                get_target_position="[dst_lon, dst_lat]",
+                get_source_color=[148, 163, 184, 95],
+                get_target_color=[148, 163, 184, 120],
+                get_width=2,
+                great_circle=True,
+                pickable=True,
+            )
+        )
 
-    route_coords = _great_circle_points(akl_lat, akl_lon, dst_lat, dst_lon, n=64)
-    payload = {
-        "style": CARTO_DARK_STYLE,
-        "center": [center_lon, center_lat],
-        "zoom": zoom,
-        "route": route_coords,
-        "points": [
+    secondary_points = [
+        {
+            "lat": wp["lat"],
+            "lon": wp["lon"],
+            "color": [56, 189, 248, 150],
+            "tooltip": f"{wp['name']} · {wp['km']:,} km (surpassed)",
+        }
+        for wp in waypoints
+    ]
+    if next_stop is not None:
+        secondary_points.append(
             {
-                "lon": akl_lon,
-                "lat": akl_lat,
-                "color": "#38bdf8",
-                "label": "Auckland",
-            },
+                "lat": next_stop["lat"],
+                "lon": next_stop["lon"],
+                "color": [148, 163, 184, 175],
+                "tooltip": (
+                    f"{next_stop['name']} · {next_stop['km']:,} km "
+                    f"({max(0.0, next_stop['km'] - total_km):,.0f} km to go)"
+                ),
+            }
+        )
+    if secondary_points:
+        layers.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=pd.DataFrame(secondary_points),
+                get_position="[lon, lat]",
+                get_fill_color="color",
+                get_line_color=[15, 23, 42, 220],
+                line_width_min_pixels=1.5,
+                stroked=True,
+                radius_min_pixels=4.5,
+                radius_max_pixels=6,
+                pickable=True,
+            )
+        )
+
+    main_points = [
+        {
+            "lat": akl_lat,
+            "lon": akl_lon,
+            "color": [56, 189, 248, 255],
+            "label": "Auckland",
+            "tooltip": "Auckland (Start)",
+        },
+        {
+            "lat": dst_lat,
+            "lon": dst_lon,
+            "color": [248, 250, 252, 255],
+            "label": f"{current['name']} ({current['km']:,} km)",
+            "tooltip": f"{current['name']} · {current['km']:,} km (reached)",
+        },
+    ]
+    layers.append(
+        pdk.Layer(
+            "ScatterplotLayer",
+            data=pd.DataFrame(main_points),
+            get_position="[lon, lat]",
+            get_fill_color="color",
+            get_line_color=[15, 23, 42, 240],
+            line_width_min_pixels=2,
+            stroked=True,
+            radius_min_pixels=7,
+            radius_max_pixels=9,
+            pickable=True,
+        )
+    )
+
+    label_points = list(main_points)
+    if next_stop is not None:
+        label_points.append(
             {
-                "lon": dst_lon,
-                "lat": dst_lat,
-                "color": "#f8fafc",
-                "label": f"{lm['name']} ({lm['km']:,} km)",
-            },
-        ],
-    }
-    payload_json = json.dumps(payload).replace("</", "<\\/")
+                "lat": next_stop["lat"],
+                "lon": next_stop["lon"],
+                "label": f"Next: {next_stop['name']}",
+            }
+        )
+    layers.append(
+        pdk.Layer(
+            "TextLayer",
+            data=pd.DataFrame(label_points),
+            get_position="[lon, lat]",
+            get_text="label",
+            get_size=13,
+            get_color=[248, 250, 252, 245],
+            get_background_color=[15, 23, 42, 215],
+            background=True,
+            background_padding=[6, 3, 6, 3],
+            get_pixel_offset=[0, 18],
+            get_alignment_baseline="'top'",
+        )
+    )
 
-    globe_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8" />
-      <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.css" />
-      <script src="https://unpkg.com/maplibre-gl@5.3.0/dist/maplibre-gl.js"></script>
-      <style>
-        html, body {{
-          margin: 0;
-          padding: 0;
-          background: transparent;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        }}
-        .globe-wrap {{
-          position: relative;
-          width: 100%;
-          height: 380px;
-          border-radius: 10px;
-          overflow: hidden;
-          border: 1px solid rgba(148, 163, 184, 0.22);
-          background: radial-gradient(circle at 50% 50%, #131c2e 0%, #0b0f17 72%);
-        }}
-        #globe-map {{
-          width: 100%;
-          height: 100%;
-        }}
-        .reset-btn {{
-          position: absolute;
-          top: 10px;
-          left: 10px;
-          z-index: 10;
-          background: rgba(15, 23, 42, 0.85);
-          color: #f8fafc;
-          border: 1px solid rgba(148, 163, 184, 0.35);
-          border-radius: 6px;
-          padding: 5px 10px;
-          font-size: 12px;
-          font-weight: 600;
-          cursor: pointer;
-        }}
-        .reset-btn:hover {{
-          background: rgba(30, 41, 59, 0.95);
-        }}
-        .city-pill {{
-          background: rgba(15, 23, 42, 0.88);
-          color: #f8fafc;
-          border: 1px solid rgba(148, 163, 184, 0.35);
-          border-radius: 5px;
-          padding: 2px 7px;
-          font-size: 12px;
-          font-weight: 600;
-          white-space: nowrap;
-          pointer-events: none;
-        }}
-      </style>
-    </head>
-    <body>
-      <div class="globe-wrap">
-        <button id="reset-view" class="reset-btn" type="button">Reset view</button>
-        <div id="globe-map"></div>
-      </div>
-      <script>
-        const cfg = {payload_json};
-        const map = new maplibregl.Map({{
-          container: 'globe-map',
-          style: cfg.style,
-          center: cfg.center,
-          zoom: cfg.zoom,
-          pitch: 15,
-          bearing: 0,
-          attributionControl: true
-        }});
-        map.addControl(new maplibregl.NavigationControl({{ showCompass: false }}), 'top-right');
-
-        document.getElementById('reset-view').addEventListener('click', () => {{
-          map.flyTo({{
-            center: cfg.center,
-            zoom: cfg.zoom,
-            pitch: 15,
-            bearing: 0,
-            duration: 900
-          }});
-        }});
-
-        map.on('style.load', () => {{
-          map.setProjection({{ type: 'globe' }});
-
-          map.addSource('route', {{
-            type: 'geojson',
-            data: {{
-              type: 'Feature',
-              geometry: {{
-                type: 'LineString',
-                coordinates: cfg.route
-              }}
-            }}
-          }});
-
-          map.addLayer({{
-            id: 'route-glow',
-            type: 'line',
-            source: 'route',
-            layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
-            paint: {{
-              'line-color': '#38bdf8',
-              'line-width': 7,
-              'line-opacity': 0.25
-            }}
-          }});
-
-          map.addLayer({{
-            id: 'route-line',
-            type: 'line',
-            source: 'route',
-            layout: {{ 'line-cap': 'round', 'line-join': 'round' }},
-            paint: {{
-              'line-color': '#38bdf8',
-              'line-width': 3,
-              'line-opacity': 0.95
-            }}
-          }});
-
-          map.addSource('endpoints', {{
-            type: 'geojson',
-            data: {{
-              type: 'FeatureCollection',
-              features: cfg.points.map((pt) => ({{
-                type: 'Feature',
-                properties: {{ color: pt.color, label: pt.label }},
-                geometry: {{ type: 'Point', coordinates: [pt.lon, pt.lat] }}
-              }}))
-            }}
-          }});
-
-          map.addLayer({{
-            id: 'endpoint-dots',
-            type: 'circle',
-            source: 'endpoints',
-            paint: {{
-              'circle-radius': 5.5,
-              'circle-color': ['get', 'color'],
-              'circle-stroke-width': 2,
-              'circle-stroke-color': '#0f172a'
-            }}
-          }});
-
-          cfg.points.forEach((pt) => {{
-            const el = document.createElement('div');
-            el.className = 'city-pill';
-            el.textContent = pt.label;
-            new maplibregl.Marker({{ element: el, anchor: 'top', offset: [0, 10] }})
-              .setLngLat([pt.lon, pt.lat])
-              .addTo(map);
-          }});
-        }});
-      </script>
-    </body>
-    </html>
-    """
-    st.iframe(globe_html, width="stretch", height=390)
+    deck = pdk.Deck(
+        layers=layers,
+        initial_view_state=pdk.ViewState(
+            latitude=center_lat,
+            longitude=center_lon,
+            zoom=zoom,
+            pitch=32,
+            bearing=-8,
+        ),
+        map_style=CARTO_DARK_STYLE,
+        tooltip={"text": "{tooltip}"},
+    )
+    st.pydeck_chart(deck, width="stretch", height=360)
 
 
 def _build_everest_svg(total_elevation_m: float) -> str:
@@ -799,7 +759,7 @@ def _render_moving_time_card(total_time_min: float) -> None:
 
 def _render_scale_section(year_df: pd.DataFrame) -> None:
     """Render the tangible group scale visualizations (full-width map + 2 SVG cards below)."""
-    st.subheader("Group Totals in Context")
+    st.subheader("In Context")
     total_km = float(year_df["Distance (km)"].sum())
     total_elev = float(year_df["Elevation (m)"].sum())
     total_time = float(year_df["Time (min)"].sum())
