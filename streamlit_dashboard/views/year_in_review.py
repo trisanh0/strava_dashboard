@@ -26,7 +26,36 @@ from utils.metrics import (
     team_color_scale,
 )
 
-CARTO_VOYAGER_STYLE = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
+CARTO_DARK_STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+
+
+def _great_circle_points(
+    lat1: float, lon1: float, lat2: float, lon2: float, n: int = 64
+) -> list[list[float]]:
+    """Return [lon, lat] coordinates along the great-circle path between two points."""
+    phi1, lam1 = math.radians(lat1), math.radians(lon1)
+    phi2, lam2 = math.radians(lat2), math.radians(lon2)
+    x1 = math.cos(phi1) * math.cos(lam1)
+    y1 = math.cos(phi1) * math.sin(lam1)
+    z1 = math.sin(phi1)
+    x2 = math.cos(phi2) * math.cos(lam2)
+    y2 = math.cos(phi2) * math.sin(lam2)
+    z2 = math.sin(phi2)
+    dot = max(-1.0, min(1.0, x1 * x2 + y1 * y2 + z1 * z2))
+    omega = math.acos(dot)
+    if omega < 1e-6:
+        return [[lon1, lat1], [lon2, lat2]]
+    sin_omega = math.sin(omega)
+    pts: list[list[float]] = []
+    for i in range(n):
+        t = i / (n - 1)
+        a = math.sin((1.0 - t) * omega) / sin_omega
+        b = math.sin(t * omega) / sin_omega
+        x = a * x1 + b * x2
+        y = a * y1 + b * y2
+        z = a * z1 + b * z2
+        pts.append([math.degrees(math.atan2(y, x)), math.degrees(math.atan2(z, math.hypot(x, y)))])
+    return pts
 
 
 def _clip_polygon_bottom(
@@ -66,7 +95,6 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
         return
 
     # --- Team Winner Scorecard ---
-    monthly_wins = podium["monthly_team_wins"]
     margin = podium["margin"]
     t1 = teams_df.iloc[0]
     t1_name = str(t1["Team"])
@@ -78,14 +106,7 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
         t2_color = TEAM_COLORS.get(t2_name, "#ff7f0e")
         is_tie = margin < 0.05
         headline = "Tied Finish" if is_tie else f"Team {html.escape(t1_name)}"
-        sub_badge = (
-            "Dead heat"
-            if is_tie
-            else (
-                f"+{margin:,.1f} effort · "
-                f"{monthly_wins.get(t1_name, 0)}–{monthly_wins.get(t2_name, 0)} months"
-            )
-        )
+        sub_badge = "Tied" if is_tie else f"+{margin:,.1f} effort"
         team_rows_html = f"""
         <div class="yir-team-grid">
           <div class="yir-team-stat" style="border-left: 3px solid {t1_color};">
@@ -235,9 +256,6 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
               <div class="yir-podium-meta">
                 <div class="yir-podium-rank">#{rank}</div>
                 <div class="yir-podium-name">{name}</div>
-                <div class="yir-podium-team">
-                  <span class="yir-dot" style="background:{t_color};"></span>{html.escape(team)}
-                </div>
               </div>
               <div class="yir-podium-block" style="min-height:{min_h}px; border-top: 4px solid {t_color};">
                 <div class="yir-podium-effort">{effort_val}</div>
@@ -402,36 +420,27 @@ def _render_podium_section(year_df: pd.DataFrame, year: int) -> None:
 
 
 def _render_distance_map(total_km: float) -> None:
-    """Render an interactive PyDeck great-circle map from Auckland to the closest city."""
+    """Render a full-width dark 2D PyDeck great-circle map from Auckland to the closest city."""
     lm = match_distance_landmark(total_km)
     akl_lat, akl_lon = AUCKLAND_COORDS
     dst_lat, dst_lon = lm["lat"], lm["lon"]
 
-    diff = lm["diff_km"]
-    if abs(diff) < 5:
-        delta_str = "exact match"
-    elif diff > 0:
-        delta_str = f"+{diff:,.0f} km past"
-    else:
-        delta_str = f"{abs(diff):,.0f} km short"
-
-    st.markdown(f"**{total_km:,.0f} km** · Auckland → {lm['name']} ({lm['km']:,} km, {delta_str})")
+    st.markdown(
+        f"**{total_km:,.0f} km** total — roughly Auckland to {lm['name']} ({lm['km']:,} km)"
+    )
 
     center_lat = (akl_lat + dst_lat) / 2.0
     center_lon = (akl_lon + dst_lon) / 2.0
     lon_span = abs(akl_lon - dst_lon)
     lat_span = abs(akl_lat - dst_lat) * 1.4
     max_span = max(lon_span, lat_span, 0.08)
-    zoom = max(1.4, min(11.0, math.log2(210.0 / max_span)))
+    zoom = max(1.4, min(10.5, math.log2(185.0 / max_span)))
 
-    arc_df = pd.DataFrame(
+    route_df = pd.DataFrame(
         [
             {
-                "src_lat": akl_lat,
-                "src_lon": akl_lon,
-                "dst_lat": dst_lat,
-                "dst_lon": dst_lon,
-                "route": f"Auckland → {lm['name']} ({lm['km']:,} km)",
+                "path": _great_circle_points(akl_lat, akl_lon, dst_lat, dst_lon, n=64),
+                "label": f"Auckland → {lm['name']} ({lm['km']:,} km)",
             }
         ]
     )
@@ -441,28 +450,27 @@ def _render_distance_map(total_km: float) -> None:
                 "name": "Auckland",
                 "lat": akl_lat,
                 "lon": akl_lon,
-                "color": [37, 99, 235, 240],
+                "color": [56, 189, 248, 255],
                 "label": "Auckland",
             },
             {
                 "name": lm["name"],
                 "lat": dst_lat,
                 "lon": dst_lon,
-                "color": [255, 127, 14, 240],
+                "color": [248, 250, 252, 255],
                 "label": f"{lm['name']} ({lm['km']:,} km)",
             },
         ]
     )
 
-    arc_layer = pdk.Layer(
-        "ArcLayer",
-        data=arc_df,
-        get_source_position="[src_lon, src_lat]",
-        get_target_position="[dst_lon, dst_lat]",
-        get_source_color=[37, 99, 235, 220],
-        get_target_color=[255, 127, 14, 240],
-        get_width=4,
-        great_circle=True,
+    path_layer = pdk.Layer(
+        "PathLayer",
+        data=route_df,
+        get_path="path",
+        get_color=[56, 189, 248, 235],
+        width_units="'pixels'",
+        width_min_pixels=3,
+        get_width=3,
         pickable=True,
     )
     dot_layer = pdk.Layer(
@@ -470,11 +478,11 @@ def _render_distance_map(total_km: float) -> None:
         data=points_df,
         get_position="[lon, lat]",
         get_fill_color="color",
-        get_line_color=[255, 255, 255, 230],
+        get_line_color=[15, 23, 42, 240],
         line_width_min_pixels=2,
         stroked=True,
         radius_min_pixels=6,
-        radius_max_pixels=10,
+        radius_max_pixels=9,
         pickable=True,
     )
     text_layer = pdk.Layer(
@@ -483,45 +491,44 @@ def _render_distance_map(total_km: float) -> None:
         get_position="[lon, lat]",
         get_text="label",
         get_size=13,
-        get_color=[20, 20, 20, 235],
-        get_background_color=[255, 255, 255, 205],
+        get_color=[248, 250, 252, 245],
+        get_background_color=[15, 23, 42, 215],
         background=True,
-        background_padding=[4, 2, 4, 2],
-        get_pixel_offset=[0, -18],
-        get_alignment_baseline="'bottom'",
+        background_padding=[6, 3, 6, 3],
+        get_pixel_offset=[0, 18],
+        get_alignment_baseline="'top'",
     )
 
     deck = pdk.Deck(
-        layers=[arc_layer, dot_layer, text_layer],
+        layers=[path_layer, dot_layer, text_layer],
         initial_view_state=pdk.ViewState(
             latitude=center_lat,
             longitude=center_lon,
             zoom=zoom,
-            pitch=22,
+            pitch=0,
         ),
-        map_style=CARTO_VOYAGER_STYLE,
-        tooltip={"text": "{route}{label}"},
+        map_style=CARTO_DARK_STYLE,
+        tooltip={"text": "{label}"},
     )
-    st.pydeck_chart(deck, width="stretch", height=350)
+    st.pydeck_chart(deck, width="stretch", height=340)
 
 
-def _render_everest_card(total_elevation_m: float) -> None:
-    """Render an inline SVG card visualizing total elevation as Mt Everest peaks."""
+def _build_everest_svg(total_elevation_m: float) -> str:
+    """Build a standalone XML SVG of Mt Everest peaks filled proportionally."""
     everests = max(0.0, total_elevation_m / EVEREST_HEIGHT_M)
     total_peaks = max(1, min(20, math.ceil(everests))) if everests > 0 else 1
 
     cols_per_row = min(total_peaks, 5)
     rows = math.ceil(total_peaks / cols_per_row)
-    peak_w = 54.0
-    peak_h = 40.0
-    gap_x = 8.0
-    gap_y = 8.0
-    pad_x = 4.0
-    pad_y = 4.0
+    peak_w = 58.0
+    peak_h = 42.0
+    gap_x = 10.0
+    gap_y = 10.0
+    pad_x = 8.0
+    pad_y = 6.0
     svg_w = pad_x * 2 + cols_per_row * peak_w + (cols_per_row - 1) * gap_x
     svg_h = pad_y * 2 + rows * peak_h + (rows - 1) * gap_y
 
-    # Crisp 2-shoulder mountain polygon in local [0..peak_w] x [0..peak_h]
     base_poly = [
         (0.0, peak_h),
         (peak_w * 0.24, peak_h * 0.48),
@@ -541,115 +548,126 @@ def _render_everest_card(total_elevation_m: float) -> None:
         shifted = [(ox + x, oy + y) for x, y in base_poly]
         pts_str = " ".join(f"{x:.1f},{y:.1f}" for x, y in shifted)
         shapes.append(
-            f'<polygon points="{pts_str}" fill="rgba(128,128,128,0.16)" '
-            f'stroke="rgba(128,128,128,0.38)" stroke-width="1"/>'
+            f'<polygon points="{pts_str}" fill="rgba(148,163,184,0.18)" '
+            f'stroke="rgba(148,163,184,0.45)" stroke-width="1"/>'
         )
 
         fill_frac = min(1.0, max(0.0, everests - idx))
         if fill_frac >= 0.999:
-            shapes.append(f'<polygon points="{pts_str}" fill="#1f77b4" opacity="0.9"/>')
+            shapes.append(f'<polygon points="{pts_str}" fill="#38bdf8" opacity="0.92"/>')
         elif fill_frac > 0.01:
             y_cut = oy + peak_h - fill_frac * (peak_h - 2.0)
             clipped = _clip_polygon_bottom(shifted, y_cut)
             if len(clipped) >= 3:
                 c_str = " ".join(f"{x:.1f},{y:.1f}" for x, y in clipped)
-                shapes.append(f'<polygon points="{c_str}" fill="#1f77b4" opacity="0.9"/>')
+                shapes.append(f'<polygon points="{c_str}" fill="#38bdf8" opacity="0.92"/>')
 
-    card_html = f"""
-    <div style="
-      background: rgba(128, 128, 128, 0.07);
-      border: 1px solid rgba(128, 128, 128, 0.22);
-      border-radius: 10px;
-      padding: 14px 16px;
-      color: inherit;
-    ">
-      <div style="font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;opacity:0.65;">
-        Elevation Gained
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:2px 0 10px;">
-        <span style="font-size:22px;font-weight:800;">{everests:.2f}× Mt Everest</span>
-        <span style="font-size:12px;opacity:0.7;">{int(round(total_elevation_m)):,} m · {int(EVEREST_HEIGHT_M):,} m/peak</span>
-      </div>
-      <svg viewBox="0 0 {svg_w:.1f} {svg_h:.1f}" style="width:100%;height:auto;display:block;max-height:118px;">
-        {''.join(shapes)}
-      </svg>
-    </div>
-    """
-    st.html(card_html)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{int(round(svg_w))}" '
+        f'height="{int(round(svg_h))}" viewBox="0 0 {svg_w:.1f} {svg_h:.1f}">'
+        f"{''.join(shapes)}</svg>"
+    )
 
 
-def _render_moving_time_card(total_time_min: float) -> None:
-    """Render an inline SVG card visualizing total moving time as a 24h day-block grid."""
-    total_hours = total_time_min / 60.0
-    total_days = total_hours / 24.0
+def _render_everest_card(total_elevation_m: float) -> None:
+    """Render the Elevation Gained card with Mt Everest peak SVG via st.image."""
+    everests = max(0.0, total_elevation_m / EVEREST_HEIGHT_M)
+    with st.container(border=True):
+        st.html(
+            f"""
+            <div style="color:inherit;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;opacity:0.65;">
+                Elevation Gained
+              </div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 4px;">
+                <span style="font-size:22px;font-weight:800;">{everests:.2f}× Mt Everest</span>
+                <span style="font-size:12px;opacity:0.7;">{int(round(total_elevation_m)):,} m total ({int(EVEREST_HEIGHT_M):,} m per peak)</span>
+              </div>
+            </div>
+            """
+        )
+        st.image(_build_everest_svg(total_elevation_m), width="stretch")
+
+
+def _build_moving_time_svg(total_time_min: float) -> str:
+    """Build a standalone XML SVG of a 24-hour day-block grid."""
+    total_days = max(0.0, (total_time_min / 60.0) / 24.0)
     grid_days = max(30, math.ceil(total_days / 15.0) * 15) if total_days > 60 else 60
 
     cols = 15
     rows = math.ceil(grid_days / cols)
-    cell = 16.0
-    gap = 4.0
-    pad = 2.0
-    svg_w = pad * 2 + cols * cell + (cols - 1) * gap
-    svg_h = pad * 2 + rows * cell + (rows - 1) * gap
+    cell = 18.0
+    gap = 5.0
+    pad_x = 6.0
+    pad_y = 6.0
+    svg_w = pad_x * 2 + cols * cell + (cols - 1) * gap
+    svg_h = pad_y * 2 + rows * cell + (rows - 1) * gap
 
     rects: list[str] = []
     for idx in range(grid_days):
         r = idx // cols
         c = idx % cols
-        x = pad + c * (cell + gap)
-        y = pad + r * (cell + gap)
+        x = pad_x + c * (cell + gap)
+        y = pad_y + r * (cell + gap)
         rects.append(
             f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" '
-            f'rx="3" fill="rgba(128,128,128,0.16)" stroke="rgba(128,128,128,0.28)" stroke-width="0.6"/>'
+            f'rx="3" fill="rgba(148,163,184,0.18)" stroke="rgba(148,163,184,0.35)" stroke-width="0.7"/>'
         )
         fill_frac = min(1.0, max(0.0, total_days - idx))
         if fill_frac >= 0.999:
             rects.append(
                 f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell}" height="{cell}" '
-                f'rx="3" fill="#ff7f0e" opacity="0.9"/>'
+                f'rx="3" fill="#2dd4bf" opacity="0.92"/>'
             )
         elif fill_frac > 0.02:
             rects.append(
                 f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell * fill_frac:.2f}" height="{cell}" '
-                f'rx="2" fill="#ff7f0e" opacity="0.9"/>'
+                f'rx="2" fill="#2dd4bf" opacity="0.92"/>'
             )
 
-    card_html = f"""
-    <div style="
-      background: rgba(128, 128, 128, 0.07);
-      border: 1px solid rgba(128, 128, 128, 0.22);
-      border-radius: 10px;
-      padding: 14px 16px;
-      color: inherit;
-    ">
-      <div style="font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;opacity:0.65;">
-        Moving Time
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:2px 0 10px;">
-        <span style="font-size:22px;font-weight:800;">{total_days:.1f} days</span>
-        <span style="font-size:12px;opacity:0.7;">{total_hours:,.0f} hrs ({format_duration(total_time_min)}) · 1 square = 24h</span>
-      </div>
-      <svg viewBox="0 0 {svg_w:.1f} {svg_h:.1f}" style="width:100%;height:auto;display:block;max-height:118px;">
-        {''.join(rects)}
-      </svg>
-    </div>
-    """
-    st.html(card_html)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{int(round(svg_w))}" '
+        f'height="{int(round(svg_h))}" viewBox="0 0 {svg_w:.1f} {svg_h:.1f}">'
+        f"{''.join(rects)}</svg>"
+    )
+
+
+def _render_moving_time_card(total_time_min: float) -> None:
+    """Render the Moving Time card with 24h day-block grid SVG via st.image."""
+    total_hours = total_time_min / 60.0
+    total_days = total_hours / 24.0
+    with st.container(border=True):
+        st.html(
+            f"""
+            <div style="color:inherit;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;opacity:0.65;">
+                Moving Time
+              </div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 4px;">
+                <span style="font-size:22px;font-weight:800;">{total_days:.1f} days</span>
+                <span style="font-size:12px;opacity:0.7;">{total_hours:,.0f} hours total · each square = 24 hours</span>
+              </div>
+            </div>
+            """
+        )
+        st.image(_build_moving_time_svg(total_time_min), width="stretch")
 
 
 def _render_scale_section(year_df: pd.DataFrame) -> None:
-    """Render the tangible group scale visualizations (Distance Map, Everest, Moving Time)."""
+    """Render the tangible group scale visualizations (full-width map + 2 SVG cards below)."""
     st.subheader("Group Totals in Context")
     total_km = float(year_df["Distance (km)"].sum())
     total_elev = float(year_df["Elevation (m)"].sum())
     total_time = float(year_df["Time (min)"].sum())
 
-    col_map, col_stacks = st.columns([3, 2])
-    with col_map:
-        _render_distance_map(total_km)
-    with col_stacks:
+    _render_distance_map(total_km)
+    st.write("")
+    col_elev, col_time = st.columns(2)
+    with col_elev:
         _render_everest_card(total_elev)
-        st.write("")
+    with col_time:
         _render_moving_time_card(total_time)
 
 
