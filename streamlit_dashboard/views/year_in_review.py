@@ -1185,16 +1185,6 @@ def _format_rival_text(closest_rival: dict | None) -> str:
     return f"{closest_rival['name']} ({sign}{gap:,.1f} effort)"
 
 
-def _format_personal_scale_text(wrapped: dict) -> str:
-    """Format personal distance and optional elevation landmark comparisons."""
-    dist_lm = wrapped["distance_landmark"]
-    parts = [f"≈ Auckland to {dist_lm['name']}"]
-    elev_lm = wrapped["elevation_landmark"]
-    if elev_lm is not None:
-        parts.append(f"{elev_lm['multiple']:.1f}× {elev_lm['name']}")
-    return " · ".join(parts)
-
-
 def _build_my_year_monthly_svg(
     monthly_effort: list[tuple[str, float]], team_color: str
 ) -> str:
@@ -1272,7 +1262,6 @@ def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
         peak = wrapped["peak_month"]
         fav = wrapped["favorite_day"]
         rival_txt = _format_rival_text(wrapped["closest_rival"])
-        scale_txt = _format_personal_scale_text(wrapped)
 
         with st.container(border=True):
             st.html(
@@ -1428,19 +1417,25 @@ def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
             st.html(
                 f"""
                 <div style="
-                  display: flex;
-                  flex-wrap: wrap;
-                  justify-content: space-between;
-                  gap: 6px 12px;
-                  padding-top: 10px;
+                  display: grid;
+                  grid-template-columns: repeat(3, minmax(0, 1fr));
+                  gap: 10px;
+                  padding-top: 12px;
                   border-top: 1px solid rgba(128, 128, 128, 0.2);
-                  font-size: 12.5px;
-                  opacity: 0.82;
-                  font-weight: 600;
                   color: inherit;
                 ">
-                  <span>{wrapped['activities']} sessions · {wrapped['active_days']} active days · {wrapped['active_weeks']} of 52 weeks</span>
-                  <span>{esc(scale_txt)}</span>
+                  <div>
+                    <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;opacity:0.62;">Sessions</div>
+                    <div style="font-size:16px;font-weight:800;margin-top:2px;">{wrapped['activities']:,}</div>
+                  </div>
+                  <div>
+                    <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;opacity:0.62;">Active Days</div>
+                    <div style="font-size:16px;font-weight:800;margin-top:2px;">{wrapped['active_days']:,}</div>
+                  </div>
+                  <div>
+                    <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;opacity:0.62;">Active Weeks</div>
+                    <div style="font-size:16px;font-weight:800;margin-top:2px;">{wrapped['active_weeks']} / 52</div>
+                  </div>
                 </div>
                 """
             )
