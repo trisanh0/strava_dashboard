@@ -1152,26 +1152,28 @@ def format_personal_share_summary(wrapped: dict) -> str:
     sig = wrapped["signature_sport"]
     peak = wrapped["peak_month"]
     fav = wrapped["favorite_day"]
-    lines = [
-        f"{wrapped['year']} Sleep Comp Year in Review — {wrapped['name']} (Team {wrapped['team']})",
-        f"Rank: #{wrapped['rank']} / {wrapped['total_athletes']} ({wrapped['team_share_pct']:.1f}% of team effort)",
-        (
-            f"Effort: {wrapped['effort']:,.1f} | Distance: {wrapped['distance']:,.1f} km | "
-            f"Time: {format_duration(wrapped['time_min'])} | Elevation: {int(round(wrapped['elevation'])):,} m"
-        ),
-        (
-            f"Top Sport: {sig['type']} ({sig['pct']:.0f}%) | Peak Month: {peak['short_label']} ({peak['effort']:,.1f}) | "
-            f"Fav Day: {fav['day']} ({fav['count']})"
-        ),
-    ]
-    if wrapped["closest_rival"] is not None:
-        lines.append(f"Closest Rival: {_format_rival_text(wrapped['closest_rival'])}")
     sess_word = "session" if wrapped["activities"] == 1 else "sessions"
     day_word = "day" if wrapped["active_days"] == 1 else "days"
-    lines.append(
-        f"{wrapped['activities']:,} {sess_word} · {wrapped['active_days']:,} active {day_word} · "
-        f"{wrapped['active_weeks']}/52 weeks"
-    )
+    fav_sess_word = "session" if fav["count"] == 1 else "sessions"
+
+    lines = [
+        f"{wrapped['year']} Sleep Comp — {wrapped['name']} (#{wrapped['rank']} of {wrapped['total_athletes']}, Team {wrapped['team']})",
+        "",
+        (
+            f"{wrapped['effort']:,.1f} effort · {wrapped['distance']:,.1f} km · "
+            f"{format_duration(wrapped['time_min'])} · {int(round(wrapped['elevation'])):,} m elev"
+        ),
+        (
+            f"{wrapped['activities']:,} {sess_word} across {wrapped['active_days']:,} {day_word} "
+            f"({wrapped['active_weeks']} of 52 weeks)"
+        ),
+        "",
+        f"Top sport: {sig['type']} ({sig['pct']:.0f}%)",
+        f"Peak month: {peak['short_label']} ({peak['effort']:,.1f} effort)",
+        f"Favorite day: {fav['day']} ({fav['count']} {fav_sess_word})",
+    ]
+    if wrapped["closest_rival"] is not None:
+        lines.append(f"Closest rival: {_format_rival_text(wrapped['closest_rival'])}")
     return "\n".join(lines)
 
 
@@ -1462,7 +1464,7 @@ def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
                 const summary = {summary_js};
                 let timer = null;
                 const showCopied = () => {{
-                  btn.textContent = "Copied to clipboard";
+                  btn.textContent = "Copied to clipboard!";
                   if (timer) clearTimeout(timer);
                   timer = setTimeout(() => {{
                     btn.textContent = "Copy Summary";
