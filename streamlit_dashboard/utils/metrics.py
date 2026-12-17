@@ -485,6 +485,29 @@ def compute_monthly_group_volume(year_df: pd.DataFrame, year: int) -> pd.DataFra
     return out
 
 
+def compute_monthly_team_volume(year_df: pd.DataFrame, year: int) -> pd.DataFrame:
+    """Return a 12-month Jan-Dec breakdown of effort, distance, and sessions by team."""
+    all_months = [f"{year}-{m:02d}" for m in range(1, 13)]
+    teams = sorted(year_df["Team"].unique()) if not year_df.empty else []
+    if not teams:
+        return pd.DataFrame()
+
+    full_idx = pd.MultiIndex.from_product([all_months, teams], names=["Month", "Team"])
+    agg = (
+        year_df.assign(Month=year_df["Date"].dt.strftime("%Y-%m"))
+        .groupby(["Month", "Team"])
+        .agg(
+            Effort=("Effort", "sum"),
+            **{"Distance (km)": ("Distance (km)", "sum")},
+            Activities=("Effort", "count"),
+        )
+        .reindex(full_idx, fill_value=0)
+        .reset_index()
+    )
+    agg["MonthLabel"] = pd.to_datetime(agg["Month"] + "-01").dt.strftime("%b")
+    return agg
+
+
 def compute_team_sport_dna(year_df: pd.DataFrame) -> pd.DataFrame:
     """Return % of team effort per sport (excluding 0-effort sports), ordered by total effort."""
     if year_df.empty:
@@ -555,6 +578,7 @@ def compute_monthly_rank_history(year_df: pd.DataFrame, year: int) -> pd.DataFra
     ranked["PrevRank"] = ranked.groupby("Name")["Rank"].shift(1)
     ranked["RankDelta"] = ranked["PrevRank"] - ranked["Rank"]
     ranked["MonthLabel"] = pd.to_datetime(ranked["Month"] + "-01").dt.strftime("%b")
+    ranked["IsFirstMonth"] = ranked["Month"] == months[0]
     ranked["IsFinalMonth"] = ranked["Month"] == months[-1]
     return ranked
 

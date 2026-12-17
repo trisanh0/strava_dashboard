@@ -18,6 +18,7 @@ from utils.metrics import (
     compute_monthly_group_volume,
     compute_monthly_rank_history,
     compute_monthly_team_results,
+    compute_monthly_team_volume,
     compute_personal_wrapped,
     compute_team_sport_dna,
     compute_yearly_podium,
@@ -772,63 +773,69 @@ def _render_monthly_winner_strip(year_df: pd.DataFrame, year: int) -> None:
 
 
 def _render_monthly_volume_chart(year_df: pd.DataFrame, year: int) -> None:
-    """Render Jan-Dec group effort bar chart highlighting the peak month."""
+    """Render Jan-Dec group effort bar chart stacked by team with total labels."""
     st.markdown("**Monthly Group Volume**")
-    vol = compute_monthly_group_volume(year_df, year)
-    if vol.empty or vol["Effort"].sum() <= 0:
+    team_vol = compute_monthly_team_volume(year_df, year)
+    totals = compute_monthly_group_volume(year_df, year)
+    if team_vol.empty or totals["Effort"].sum() <= 0:
         st.info("No monthly volume data available.")
         return
 
-    month_order = vol["MonthLabel"].tolist()
-    max_eff = float(vol["Effort"].max())
+    month_order = totals["MonthLabel"].tolist()
+    max_eff = float(totals["Effort"].max())
     y_max = max_eff * 1.18 if max_eff > 0 else 10.0
 
-    base = alt.Chart(vol).encode(
-        x=alt.X(
-            "MonthLabel:N",
-            sort=month_order,
-            scale=alt.Scale(domain=month_order),
-            title=None,
-            axis=alt.Axis(labelAngle=0),
-        ),
-        y=alt.Y(
-            "Effort:Q",
-            title="Total Effort",
-            scale=alt.Scale(domain=[0, y_max]),
-        ),
-    )
-    bars = base.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
-        color=alt.condition(
-            "datum.IsPeak",
-            alt.value("#ff7f0e"),
-            alt.value("#1f77b4"),
-        ),
-        tooltip=[
-            alt.Tooltip("MonthLabel:N", title="Month"),
-            alt.Tooltip("Effort:Q", format=",.1f"),
-            alt.Tooltip("Distance (km):Q", format=",.1f"),
-            alt.Tooltip("Elevation (m):Q", format=",.0f"),
-            alt.Tooltip("Activities:Q", title="Sessions"),
-        ],
-    )
-    labels = (
-        base.transform_filter("datum.Effort > 0")
-        .mark_text(dy=-7, fontSize=10, fontWeight="bold")
+    bars = (
+        alt.Chart(team_vol)
+        .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
         .encode(
-            text=alt.Text("Effort:Q", format=".0f"),
-            color=alt.condition(
-                "datum.IsPeak",
-                alt.value("#ff7f0e"),
-                alt.value("#1f77b4"),
+            x=alt.X(
+                "MonthLabel:N",
+                sort=month_order,
+                scale=alt.Scale(domain=month_order),
+                title=None,
+                axis=alt.Axis(labelAngle=0),
             ),
+            y=alt.Y(
+                "Effort:Q",
+                title="Total Effort",
+                scale=alt.Scale(domain=[0, y_max]),
+                stack="zero",
+            ),
+            color=alt.Color(
+                "Team:N",
+                scale=team_color_scale(),
+                legend=alt.Legend(orient="top"),
+            ),
+            tooltip=[
+                alt.Tooltip("MonthLabel:N", title="Month"),
+                alt.Tooltip("Team:N"),
+                alt.Tooltip("Effort:Q", format=",.1f"),
+                alt.Tooltip("Distance (km):Q", format=",.1f"),
+                alt.Tooltip("Activities:Q", title="Sessions"),
+            ],
         )
     )
-    st.altair_chart((bars + labels).properties(height=270), width="stretch")
+    labels = (
+        alt.Chart(totals)
+        .transform_filter("datum.Effort > 0")
+        .mark_text(dy=-7, fontSize=10, fontWeight="bold", color="#9ca3af")
+        .encode(
+            x=alt.X(
+                "MonthLabel:N",
+                sort=month_order,
+                scale=alt.Scale(domain=month_order),
+            ),
+            y=alt.Y("Effort:Q", scale=alt.Scale(domain=[0, y_max])),
+            text=alt.Text("Effort:Q", format=".0f"),
+        )
+    )
+    st.altair_chart((bars + labels).properties(height=280), width="stretch")
 
 
 def _render_team_sport_dna_chart(year_df: pd.DataFrame) -> None:
     """Render horizontal grouped bar chart comparing team effort share by sport."""
-    st.markdown("**Team Sport DNA (% of Team Effort)**")
+    st.markdown("**Effort by Sport (% of Team)**")
     dna = compute_team_sport_dna(year_df)
     if dna.empty:
         st.info("No effort-bearing sports logged.")
@@ -845,7 +852,9 @@ def _render_team_sport_dna_chart(year_df: pd.DataFrame) -> None:
     x_max = min(115.0, max_pct * 1.24) if max_pct > 0 else 100.0
 
     dna = dna.copy()
-    dna["PctLabel"] = dna["EffortPct"].map(lambda v: f"{v:.0f}%")
+    dna["PctLabel"] = dna["EffortPct"].map(
+        lambda v: "<1%" if 0 < v < 0.5 else f"{v:.0f}%"
+    )
 
     base = alt.Chart(dna).encode(
         x=alt.X(
@@ -886,7 +895,7 @@ def _render_team_sport_dna_chart(year_df: pd.DataFrame) -> None:
 
 
 def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
-    """Render a Premier League-style cumulative rank bump chart across active months."""
+    """Render a calm Premier League-style cumulative rank bump chart with S-curves."""
     st.markdown("**Cumulative Rank Progression**")
     ranked = compute_monthly_rank_history(year_df, year)
     if ranked.empty:
@@ -901,31 +910,35 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
         .tolist()
     )
     ranked = ranked.copy()
+    ranked["StartLabel"] = ranked.apply(
+        lambda r: f"{r['Name']} #{int(r['Rank'])}", axis=1
+    )
     ranked["EndLabel"] = ranked.apply(
         lambda r: f"#{int(r['Rank'])} {r['Name']}", axis=1
     )
 
-    hover = alt.selection_point(
-        fields=["Name"], on="pointerover", empty=True
-    )
+    hover_dim = alt.selection_point(fields=["Name"], on="pointerover", empty=True)
+    hover_pop = alt.selection_point(fields=["Name"], on="pointerover", empty=False)
 
     base = alt.Chart(ranked).encode(
         x=alt.X(
             "MonthLabel:N",
             sort=month_order,
-            scale=alt.Scale(domain=month_order, padding=0.05),
+            scale=alt.Scale(domain=month_order, padding=0.04),
             title=None,
             axis=alt.Axis(labelAngle=0),
         ),
         y=alt.Y(
             "Rank:Q",
             scale=alt.Scale(domain=[n_athletes + 0.5, 0.5]),
-            title="Rank",
+            title=None,
             axis=alt.Axis(
                 values=list(range(1, n_athletes + 1)),
-                format="d",
+                labels=False,
+                ticks=False,
+                domain=False,
                 grid=True,
-                gridOpacity=0.16,
+                gridOpacity=0.12,
             ),
         ),
         color=alt.Color(
@@ -943,26 +956,55 @@ def _render_rank_bump_chart(year_df: pd.DataFrame, year: int) -> None:
         ],
     )
 
-    lines = base.mark_line(strokeWidth=2.5).encode(
-        opacity=alt.condition(hover, alt.value(1.0), alt.value(0.28)),
-        strokeWidth=alt.condition(hover, alt.value(4.0), alt.value(2.2)),
+    lines = base.mark_line(interpolate="monotone").encode(
+        opacity=alt.condition(hover_dim, alt.value(0.75), alt.value(0.14)),
+        strokeWidth=alt.condition(hover_pop, alt.value(3.6), alt.value(1.8)),
     )
-    points = base.mark_circle(size=55).encode(
-        opacity=alt.condition(hover, alt.value(1.0), alt.value(0.35)),
-    ).add_params(hover)
+    points = (
+        base.mark_circle(size=28)
+        .encode(
+            opacity=alt.condition(hover_dim, alt.value(0.82), alt.value(0.15)),
+        )
+        .add_params(hover_dim, hover_pop)
+    )
 
+    start_labels = (
+        base.transform_filter("datum.IsFirstMonth")
+        .mark_text(
+            align="right",
+            baseline="middle",
+            dx=-10,
+            fontSize=11,
+            fontWeight="bold",
+            clip=False,
+        )
+        .encode(
+            text=alt.Text("StartLabel:N"),
+            opacity=alt.condition(hover_dim, alt.value(0.88), alt.value(0.22)),
+        )
+    )
     end_labels = (
         base.transform_filter("datum.IsFinalMonth")
-        .mark_text(align="left", baseline="middle", dx=8, fontSize=11, fontWeight="bold", clip=False)
+        .mark_text(
+            align="left",
+            baseline="middle",
+            dx=10,
+            fontSize=11,
+            fontWeight="bold",
+            clip=False,
+        )
         .encode(
             text=alt.Text("EndLabel:N"),
-            opacity=alt.condition(hover, alt.value(1.0), alt.value(0.75)),
+            opacity=alt.condition(hover_dim, alt.value(0.88), alt.value(0.22)),
         )
     )
 
     chart = (
-        (lines + points + end_labels)
-        .properties(height=max(310, n_athletes * 28), padding={"right": 110})
+        (lines + points + start_labels + end_labels)
+        .properties(
+            height=max(320, n_athletes * 28),
+            padding={"left": 105, "right": 105},
+        )
         .configure_view(strokeWidth=0)
     )
     st.altair_chart(chart, width="stretch")
