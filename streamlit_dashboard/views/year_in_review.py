@@ -4,7 +4,9 @@ and My Year (personal Wrapped summary card + SVG export).
 """
 
 import datetime
+import hashlib
 import html
+import json
 import math
 
 import altair as alt
@@ -1145,6 +1147,34 @@ def _format_rival_text(closest_rival: dict | None) -> str:
     return f"{closest_rival['name']} ({sign}{gap:,.1f} effort)"
 
 
+def format_personal_share_summary(wrapped: dict) -> str:
+    """Format a plain-text personal Year in Review summary for clipboard sharing."""
+    sig = wrapped["signature_sport"]
+    peak = wrapped["peak_month"]
+    fav = wrapped["favorite_day"]
+    lines = [
+        f"{wrapped['year']} Sleep Comp Year in Review — {wrapped['name']} (Team {wrapped['team']})",
+        f"Rank: #{wrapped['rank']} / {wrapped['total_athletes']} ({wrapped['team_share_pct']:.1f}% of team effort)",
+        (
+            f"Effort: {wrapped['effort']:,.1f} | Distance: {wrapped['distance']:,.1f} km | "
+            f"Time: {format_duration(wrapped['time_min'])} | Elevation: {int(round(wrapped['elevation'])):,} m"
+        ),
+        (
+            f"Top Sport: {sig['type']} ({sig['pct']:.0f}%) | Peak Month: {peak['short_label']} ({peak['effort']:,.1f}) | "
+            f"Fav Day: {fav['day']} ({fav['count']})"
+        ),
+    ]
+    if wrapped["closest_rival"] is not None:
+        lines.append(f"Closest Rival: {_format_rival_text(wrapped['closest_rival'])}")
+    sess_word = "session" if wrapped["activities"] == 1 else "sessions"
+    day_word = "day" if wrapped["active_days"] == 1 else "days"
+    lines.append(
+        f"{wrapped['activities']:,} {sess_word} · {wrapped['active_days']:,} active {day_word} · "
+        f"{wrapped['active_weeks']}/52 weeks"
+    )
+    return "\n".join(lines)
+
+
 def _build_my_year_monthly_svg(
     monthly_effort: list[tuple[str, float]], team_color: str
 ) -> str:
@@ -1399,6 +1429,72 @@ def _render_my_year_view(year_df: pd.DataFrame, year: int) -> None:
                 </div>
                 """
             )
+
+        summary_text = format_personal_share_summary(wrapped)
+        btn_id = f"yir-copy-{hashlib.md5(f'{year}:{selected_athlete}'.encode()).hexdigest()[:10]}"
+        summary_js = json.dumps(summary_text).replace("</", "<\\/")
+        st.html(
+            f"""
+            <style>
+              .yir-copy-btn {{
+                width: 100%;
+                padding: 9px 14px;
+                border-radius: 8px;
+                border: 1px solid rgba(128, 128, 128, 0.28);
+                background: rgba(128, 128, 128, 0.10);
+                color: inherit;
+                font-family: inherit;
+                font-size: 14px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: background 0.15s ease, border-color 0.15s ease;
+              }}
+              .yir-copy-btn:hover {{
+                background: rgba(128, 128, 128, 0.18);
+                border-color: rgba(128, 128, 128, 0.45);
+              }}
+            </style>
+            <button id="{btn_id}" class="yir-copy-btn" type="button">Copy Summary</button>
+            <script>
+              (() => {{
+                const btn = document.getElementById("{btn_id}");
+                if (!btn) return;
+                const summary = {summary_js};
+                let timer = null;
+                const showCopied = () => {{
+                  btn.textContent = "Copied to clipboard";
+                  if (timer) clearTimeout(timer);
+                  timer = setTimeout(() => {{
+                    btn.textContent = "Copy Summary";
+                  }}, 2000);
+                }};
+                btn.addEventListener("click", async () => {{
+                  try {{
+                    if (navigator.clipboard && navigator.clipboard.writeText) {{
+                      await navigator.clipboard.writeText(summary);
+                      showCopied();
+                      return;
+                    }}
+                  }} catch (_err) {{}}
+                  const ta = document.createElement("textarea");
+                  ta.value = summary;
+                  ta.setAttribute("readonly", "");
+                  ta.style.position = "fixed";
+                  ta.style.opacity = "0";
+                  document.body.appendChild(ta);
+                  ta.select();
+                  try {{
+                    document.execCommand("copy");
+                    showCopied();
+                  }} finally {{
+                    document.body.removeChild(ta);
+                  }}
+                }});
+              }})();
+            </script>
+            """,
+            unsafe_allow_javascript=True,
+        )
 
 
 def render_year_in_review_tab(df: pd.DataFrame, today: datetime.date) -> None:
