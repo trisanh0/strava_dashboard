@@ -15,6 +15,7 @@ from views.athletes import render_athletes_tab
 from views.head_to_head import render_head_to_head_tab
 from views.overview import render_overview_tab
 from views.teams import render_teams_tab
+from views.year_in_review import render_year_in_review_tab
 
 st.set_page_config(page_title="Sleep Comp Fitness Comp", page_icon="🏃", layout="wide")
 
@@ -177,9 +178,19 @@ def main() -> None:
     summary_parts.append(f"{len(filtered_df):,} activities")
     st.caption(" · ".join(summary_parts))
 
-    tab_overview, tab_teams, tab_athletes, tab_h2h, tab_activities = st.tabs(
-        ["Overview", "Teams", "Athletes", "Head-to-Head", "Activities"]
+    tab_yir, tab_overview, tab_teams, tab_athletes, tab_h2h, tab_activities = st.tabs(
+        [
+            "Year in Review",
+            "Overview",
+            "Teams",
+            "Athletes",
+            "Head-to-Head",
+            "Activities",
+        ]
     )
+
+    with tab_yir:
+        render_year_in_review_tab(df, today)
 
     with tab_overview:
         render_overview_tab(df, filtered_df, date_range, is_full_group, today)
