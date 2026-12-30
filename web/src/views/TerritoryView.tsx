@@ -141,10 +141,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = params.satellite
-        ? "rgba(4, 10, 20, 0.80)"
+        ? "rgba(12, 20, 34, 0.58)"
         : params.isDark
-          ? "rgba(2, 6, 14, 0.84)"
-          : "rgba(15, 23, 42, 0.62)";
+          ? "rgba(2, 6, 14, 0.68)"
+          : "rgba(15, 23, 42, 0.48)";
       ctx.fillRect(0, 0, width, height);
 
       const center = map.getCenter();
