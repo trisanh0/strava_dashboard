@@ -1,12 +1,13 @@
-Scheduled GitHub Actions (`scraper/main.py --once`) scrapes the Strava club feed, appends rows to Google Sheets via `apps_script/webhook.js`, and posts Discord alerts. Streamlit Community Cloud serves `streamlit_dashboard/` from that Sheet's published CSV. (`README.md` describes retired Apps Script Strava polling and Gemini commentary; follow this guide instead.)
+Scheduled GitHub Actions (`scraper/main.py --once`) scrapes the Strava club feed, appends rows to Google Sheets via `apps_script/webhook.js`, and posts Discord alerts. Cloudflare Workers serves the primary React dashboard (`web/`) from that Sheet via `/api/sheet`; legacy `streamlit_dashboard/` remains deployed on Streamlit Community Cloud in parallel until retired.
 
 ## Guides
 
-- **Dashboard work, local runs, charts, metrics, or UI verification (`streamlit_dashboard/`)**: read [docs/dashboard.md](docs/dashboard.md).
-- **Scraping, Google Sheet sync, Discord alerts, or roster/multiplier edits (`scraper/`, `apps_script/`, `.github/workflows/`)**: read [docs/ingestion.md](docs/ingestion.md).
+- **Web app (`web/`, `wrangler.jsonc`)**: read [docs/web.md](docs/web.md).
+- **Ingestion (`scraper/`, `apps_script/`, `.github/workflows/`, `tests/`)**: read [docs/ingestion.md](docs/ingestion.md).
+- **Legacy Streamlit (`streamlit_dashboard/`)**: read [docs/streamlit.md](docs/streamlit.md).
 
 ## Repo Rules
 
-- **Git & deployment**: Commit locally with Conventional Commits (`feat`, `fix`, `style`, `refactor`, `docs`). Wait for explicit user approval before pushing to `origin/main` — pushing to `main` triggers an immediate Streamlit Community Cloud redeploy.
-- **Timezone**: Use `Pacific/Auckland` (`get_nz_today()` in the dashboard) for dates, streaks, and month boundaries.
-- **Gitignored files**: `.gitignore` excludes `*.toml` (including `.streamlit/config.toml` and `secrets.toml`), `.env`, `new_activities.csv`, and `PROTOTYPE_*.html`.
+- **Git & deployment**: Commit locally with Conventional Commits (`feat`, `fix`, `style`, `refactor`, `docs`). Wait for explicit user approval before pushing to `origin/main` — pushing triggers immediate Cloudflare Workers and Streamlit Community Cloud redeploys.
+- **Timezone**: Use `Pacific/Auckland` (`getNzToday()` in `web/src/lib/data.ts`, `get_nz_today()` in `streamlit_dashboard/`, `ZoneInfo("Pacific/Auckland")` in `scraper/`) for dates, streaks, and month boundaries.
+- **Privacy & gitignored files**: Keep raw GPS coordinates and `web/public/territory-sample.json` out of git (`.gitignore` also excludes `.env`, `*.toml`, and `new_activities.csv`).

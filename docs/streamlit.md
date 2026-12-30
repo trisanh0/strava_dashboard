@@ -1,4 +1,4 @@
-Reference for editing, running, and verifying `streamlit_dashboard/`.
+Reference for editing, running, and verifying the legacy Streamlit app in `streamlit_dashboard/` (running in parallel with `web/` until retired).
 
 ## Local Run & Verification
 

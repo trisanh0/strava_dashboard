@@ -21,3 +21,5 @@ Reference for scraping, Google Sheet syncing, Discord alerts, and team/multiplie
 
 - **Activity ID format**: Deduplication matches Column A (`ID`) in the `Data` sheet by exact string equality on `unique_id` (`{athlete_key}_{dist_meters}_{duration_sec}_{title}` with spaces replaced by `_`). Preserve this formula so existing activities are skipped cleanly.
 - **Dry & local runs**: Pass `--dry-run` to scrape and deduplicate without writing to Google Sheets, Discord, or `new_activities.csv`. Running locally without `--dry-run` and without `SHEET_WEBHOOK_URL` writes discovered rows to gitignored `new_activities.csv`.
+- **Territory sample fetch**: `scraper/fetch_territory_sample.py` fetches `/activities/{id}/streams?stream_types[]=latlng` using `STRAVA_SESSION_COOKIE` for local H3 conversion (`web/scripts/convert-h3.mjs`); discard raw GPS coordinates after conversion and keep them out of git.
+- **Verification**: Before finishing `scraper/` changes, run `python -m unittest discover -s tests -v`. Done means all tests pass.
