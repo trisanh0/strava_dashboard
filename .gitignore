@@ -12,4 +12,7 @@ web/node_modules/
 web/dist/
 web/.wrangler/
 web/public/territory-sample.json
+web/public/routes-*.json
+scraper/.backfill_*.json
+scraper/.backfill_*.jsonl
 
