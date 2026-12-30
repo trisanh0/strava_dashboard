@@ -27,6 +27,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
 
   const [mode, setMode] = useState<TerritoryMode>("turf_visits");
   const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
+  const [fogBasemap, setFogBasemap] = useState<"satellite" | "map">("satellite");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
@@ -36,9 +37,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   const fogDrawParamsRef = useRef<{
     enabled: boolean;
     isDark: boolean;
+    satellite: boolean;
     routes: Array<{ name: string; bbox: [number, number, number, number]; coords: [number, number][] }>;
     filterAthlete: string | null;
-  }>({ enabled: false, isDark, routes: [], filterAthlete: null });
+  }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null });
   const initialFitDoneRef = useRef(false);
 
   useEffect(() => {
@@ -138,7 +140,11 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = params.isDark ? "rgba(2, 6, 14, 0.84)" : "rgba(15, 23, 42, 0.62)";
+      ctx.fillStyle = params.satellite
+        ? "rgba(4, 10, 20, 0.80)"
+        : params.isDark
+          ? "rgba(2, 6, 14, 0.84)"
+          : "rgba(15, 23, 42, 0.62)";
       ctx.fillRect(0, 0, width, height);
 
       const center = map.getCenter();
@@ -220,6 +226,39 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     });
 
     map.on("load", () => {
+      map.addSource("esri-satellite", {
+        type: "raster",
+        tiles: [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "Tiles © Esri, Maxar, Earthstar Geographics",
+      });
+      map.addLayer({
+        id: "satellite-imagery",
+        type: "raster",
+        source: "esri-satellite",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 1 },
+      });
+
+      map.addSource("esri-labels", {
+        type: "raster",
+        tiles: [
+          "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+      });
+      map.addLayer({
+        id: "satellite-labels",
+        type: "raster",
+        source: "esri-labels",
+        layout: { visibility: "none" },
+        paint: { "raster-opacity": 0.75 },
+      });
+
       map.addSource("territory-hexes", {
         type: "geojson",
         data: EMPTY_FC,
@@ -487,7 +526,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     const isHexFog = isFog && !hasRoutes;
     const isHeatmap = effectiveMode === "heatmap";
     const isHexTurf = !isFog && !isHeatmap;
+    const showSatellite = isFog && fogBasemap === "satellite";
 
+    map.setLayoutProperty("satellite-imagery", "visibility", showSatellite ? "visible" : "none");
+    map.setLayoutProperty("satellite-labels", "visibility", showSatellite ? "visible" : "none");
     map.setLayoutProperty("hex-fill", "visibility", isHexTurf ? "visible" : "none");
     map.setLayoutProperty("hex-outline", "visibility", isHexTurf ? "visible" : "none");
     map.setLayoutProperty("routes-glow", "visibility", isHeatmap ? "visible" : "none");
@@ -501,6 +543,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     fogDrawParamsRef.current = {
       enabled: isSmoothFog,
       isDark,
+      satellite: showSatellite,
       routes: state.fogRoutes,
       filterAthlete,
     };
@@ -514,7 +557,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         duration: 0,
       });
     }
-  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete]);
+  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete, fogBasemap]);
 
   // Update Heatmap route palette when switching between Teams and Everyone
   useEffect(() => {
@@ -800,6 +843,16 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                 options={[
                   { value: "teams", label: "Teams" },
                   { value: "everyone", label: "Everyone" },
+                ]}
+              />
+            )}
+            {effectiveMode === "fog" && (
+              <SegmentedControl
+                value={fogBasemap}
+                onChange={(v) => setFogBasemap(v)}
+                options={[
+                  { value: "satellite", label: "Satellite" },
+                  { value: "map", label: "Map" },
                 ]}
               />
             )}
