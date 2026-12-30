@@ -5,9 +5,7 @@ interface Env {
   };
 }
 
-interface PagesContext {
-  request: Request;
-  env: Env;
+interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
@@ -18,10 +16,14 @@ const EDGE_CACHE_KEY = "https://sleep-comp.internal/sheet-csv";
 const EDGE_CACHE_TTL_SEC = 300;
 const BROWSER_CACHE_TTL_SEC = 60;
 
-export async function onRequestGet(context: PagesContext): Promise<Response> {
-  const url = new URL(context.request.url);
+async function handleSheetRequest(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const url = new URL(request.url);
   const forceRefresh = url.searchParams.get("refresh") === "1";
-  const upstreamUrl = context.env.SHEET_CSV_URL || DEFAULT_SHEET_CSV_URL;
+  const upstreamUrl = env.SHEET_CSV_URL || DEFAULT_SHEET_CSV_URL;
 
   const cacheStorage = caches as unknown as { default: Cache };
   const edgeCache = cacheStorage.default;
@@ -57,7 +59,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
             "Cache-Control": `public, max-age=${EDGE_CACHE_TTL_SEC}`,
           },
         });
-        context.waitUntil(edgeCache.put(cacheKey, toCache));
+        ctx.waitUntil(edgeCache.put(cacheKey, toCache));
 
         return new Response(text, {
           status: 200,
@@ -74,7 +76,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   }
 
   try {
-    const fallback = await context.env.ASSETS.fetch(new URL("/data-2026.csv", context.request.url));
+    const fallback = await env.ASSETS.fetch(new URL("/data-2026.csv", request.url));
     if (fallback.ok) {
       const text = await fallback.text();
       return new Response(text, {
@@ -92,3 +94,13 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
   return new Response("Failed to load sheet CSV", { status: 502 });
 }
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/sheet") {
+      return handleSheetRequest(request, env, ctx);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};

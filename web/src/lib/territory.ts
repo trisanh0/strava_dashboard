@@ -93,6 +93,10 @@ export async function loadTerritorySample(): Promise<TerritoryDataset | null> {
   if (!res.ok) {
     throw new Error(`Failed to load territory data (HTTP ${res.status}).`);
   }
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("json")) {
+    return null;
+  }
   return (await res.json()) as TerritoryDataset;
 }
 
