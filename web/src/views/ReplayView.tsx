@@ -119,57 +119,7 @@ export function ReplayView({
 
   const top3 = standings.slice(0, 3);
   const rest = standings.slice(3);
-
-  const restBarOption = useMemo<echarts.EChartsOption>(() => {
-    if (rest.length === 0) return {};
-    const maxVal = Math.max(...rest.map((r) => r.effort), 1);
-    return {
-      tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "shadow" },
-        backgroundColor: tc.tooltipBg,
-        borderColor: tc.tooltipBorder,
-        textStyle: { color: tc.tooltipText, fontSize: 12 },
-        formatter: (params: unknown) => {
-          const arr = Array.isArray(params) ? params : [params];
-          const p = arr[0] as { dataIndex?: number };
-          const row = rest[p.dataIndex ?? 0];
-          if (!row) return "";
-          return `<strong>#${row.rank} ${row.name}</strong><br/>Effort: ${formatEffort(row.effort)}<br/>Distance: ${Math.round(row.distanceKm).toLocaleString("en-US")} km · ${row.sessions} sessions`;
-        },
-      },
-      grid: { left: 10, right: 10, top: 28, bottom: 28, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: rest.map((r) => r.name),
-        axisLine: { lineStyle: { color: tc.axisLine } },
-        axisTick: { show: false },
-        axisLabel: { color: tc.muted, fontSize: 11, interval: 0 },
-      },
-      yAxis: { type: "value", max: maxVal * 1.18, show: false },
-      series: [
-        {
-          type: "bar",
-          barMaxWidth: 40,
-          data: rest.map((r) => ({
-            value: Number(r.effort.toFixed(1)),
-            itemStyle: {
-              color: getTeamColor(r.team, isDark),
-              borderRadius: [4, 4, 0, 0],
-            },
-          })),
-          label: {
-            show: true,
-            position: "top",
-            color: tc.text,
-            fontSize: 11,
-            fontWeight: 600,
-            formatter: (p: unknown) => formatEffort(Number((p as { value: number }).value)),
-          },
-        },
-      ],
-    };
-  }, [rest, tc, isDark]);
+  const maxRestEffort = Math.max(...rest.map((r) => r.effort), 1);
 
   const monthlyVolOption = useMemo<echarts.EChartsOption>(() => {
     const teamNames = Array.from(new Set(yearActivities.map((a) => a.team))).sort();
@@ -576,16 +526,46 @@ export function ReplayView({
                   {showFullStandings ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </button>
                 {showFullStandings && (
-                  <div className="border-t border-[var(--border)] p-4">
-                    <EChart
-                      option={restBarOption}
-                      height={260}
-                      isDark={isDark}
-                      onPointClick={(p) => {
-                        const row = rest[p.dataIndex];
-                        if (row) onOpenAthlete(row.name);
-                      }}
-                    />
+                  <div className="divide-y divide-[var(--border)] border-t border-[var(--border)] px-3 py-2 sm:px-4">
+                    {rest.map((row) => {
+                      const color = getTeamColor(row.team, isDark);
+                      const pct = row.effort > 0 ? Math.max(2, (row.effort / maxRestEffort) * 100) : 0;
+                      return (
+                        <button
+                          key={row.name}
+                          type="button"
+                          onClick={() => onOpenAthlete(row.name)}
+                          className="group grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3 rounded-md px-1.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)] sm:grid-cols-[32px_110px_minmax(0,1fr)_128px]"
+                        >
+                          <span className="font-mono-num text-[11px] text-[var(--text-subtle)]">
+                            #{String(row.rank).padStart(2, "0")}
+                          </span>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-3.5 w-[3px] shrink-0 rounded-full"
+                              style={{ backgroundColor: color }}
+                            />
+                            <span className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
+                              {row.name}
+                            </span>
+                          </span>
+                          <div className="hidden h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:block">
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${pct}%`, backgroundColor: color, opacity: 0.85 }}
+                            />
+                          </div>
+                          <div className="text-right tabular-nums">
+                            <div className="text-xs font-semibold text-[var(--text)]">
+                              {formatEffort(row.effort)}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-subtle)]">
+                              {Math.round(row.distanceKm).toLocaleString("en-US")} km · {row.sessions} {row.sessions === 1 ? "session" : "sessions"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>

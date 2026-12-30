@@ -187,24 +187,45 @@ export const SessionLandscape = memo(function SessionLandscape({
             );
           })}
 
-          {/* X labels */}
-          {xTicks.map((t, idx) => {
-            const x = xOf(t);
-            const anchor = idx === xTicks.length - 1 ? "end" : idx === 0 ? "start" : "middle";
-            return (
-              <text
-                key={`x-${t}`}
-                x={x}
-                y={PLOT_H - 7}
-                textAnchor={anchor}
-                fontSize={9.5}
-                fill={mutedColor}
-                className="font-mono-num"
-              >
-                {axisMode === "distance" ? `${t} km` : `${t}h`}
-              </text>
-            );
-          })}
+          {/* X labels (thin cleanly on narrow screens so labels never touch) */}
+          {(() => {
+            const avgGap = plotW / Math.max(1, xTicks.length - 1);
+            const thin = avgGap < 52;
+            const visible: number[] = [];
+            let lastX = -Infinity;
+            xTicks.forEach((t, idx) => {
+              const x = xOf(t);
+              const isLast = idx === xTicks.length - 1;
+              if (!thin) {
+                visible.push(t);
+                lastX = x;
+                return;
+              }
+              if (idx === 0 || (idx % 2 === 0 && !isLast) || (isLast && x - lastX >= 68)) {
+                visible.push(t);
+                lastX = x;
+              }
+            });
+            return visible.map((t, idx) => {
+              const x = xOf(t);
+              const isFirst = t === xTicks[0];
+              const isLast = idx === visible.length - 1 && t === xTicks[xTicks.length - 1];
+              const anchor = isLast ? "end" : isFirst ? "start" : "middle";
+              return (
+                <text
+                  key={`x-${t}`}
+                  x={x}
+                  y={PLOT_H - 7}
+                  textAnchor={anchor}
+                  fontSize={9.5}
+                  fill={mutedColor}
+                  className="font-mono-num"
+                >
+                  {axisMode === "distance" ? `${t} km` : `${t}h`}
+                </text>
+              );
+            });
+          })()}
 
           {/* Multiplier reference slopes when Distance + All */}
           {axisMode === "distance" &&
