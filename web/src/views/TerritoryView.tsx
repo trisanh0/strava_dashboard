@@ -5,11 +5,11 @@ import { Card, EmptyState, SegmentedControl } from "../components/ui";
 import { getTeamColor } from "../lib/constants";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
 import {
+  LOCKED_RESOLUTION,
   type TerritoryDataset,
   type TerritoryMode,
-  type TerritoryResolution,
   computeTerritoryState,
-  loadTerritorySample,
+  loadTerritoryData,
 } from "../lib/territory";
 
 interface TerritoryViewProps {
@@ -26,18 +26,25 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   const [error, setError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<TerritoryMode>("turf_visits");
-  const [resolution, setResolution] = useState<TerritoryResolution>(9);
+  const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fogDrawParamsRef = useRef<{
+    enabled: boolean;
+    isDark: boolean;
+    routes: Array<{ name: string; bbox: [number, number, number, number]; coords: [number, number][] }>;
+    filterAthlete: string | null;
+  }>({ enabled: false, isDark, routes: [], filterAthlete: null });
   const initialFitDoneRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    loadTerritorySample()
+    loadTerritoryData()
       .then((data) => {
         if (!active) return;
         setDataset(data);
@@ -45,7 +52,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : "Failed to load territory sample.");
+        setError(err instanceof Error ? err.message : "Failed to load territory data.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -56,9 +63,12 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   }, []);
 
   const state = useMemo(
-    () => (dataset ? computeTerritoryState(dataset, resolution, mode, filterAthlete) : null),
-    [dataset, resolution, mode, filterAthlete],
+    () => (dataset ? computeTerritoryState(dataset, mode, filterAthlete, LOCKED_RESOLUTION) : null),
+    [dataset, mode, filterAthlete],
   );
+
+  const hasRoutes = (state?.routeCount ?? 0) > 0;
+  const effectiveMode: TerritoryMode = mode === "heatmap" && !hasRoutes ? "turf_visits" : mode;
 
   const srikarColor = getTeamColor("Srikar", isDark);
   const raviColor = getTeamColor("Ravi", isDark);
@@ -89,6 +99,113 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
+    const fogCanvas = document.createElement("canvas");
+    fogCanvas.style.position = "absolute";
+    fogCanvas.style.inset = "0";
+    fogCanvas.style.width = "100%";
+    fogCanvas.style.height = "100%";
+    fogCanvas.style.pointerEvents = "none";
+    fogCanvas.style.zIndex = "1";
+    fogCanvas.style.display = "none";
+    map.getCanvasContainer().appendChild(fogCanvas);
+    fogCanvasRef.current = fogCanvas;
+
+    const drawFog = () => {
+      const canvas = fogCanvasRef.current;
+      const params = fogDrawParamsRef.current;
+      if (!canvas) return;
+      if (!params.enabled) {
+        canvas.style.display = "none";
+        return;
+      }
+      canvas.style.display = "block";
+      const rect = map.getCanvas().getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+      if (width <= 0 || height <= 0) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(width * dpr);
+      const targetH = Math.round(height * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = params.isDark ? "rgba(2, 6, 14, 0.84)" : "rgba(15, 23, 42, 0.62)";
+      ctx.fillRect(0, 0, width, height);
+
+      const center = map.getCenter();
+      const zoom = map.getZoom();
+      const metersPerPx =
+        (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / Math.pow(2, zoom);
+      const coreWidthPx = Math.max(5, Math.min(48, 55 / Math.max(0.01, metersPerPx)));
+
+      const bounds = map.getBounds();
+      const pad = 0.02;
+      const vMinLon = bounds.getWest() - pad;
+      const vMaxLon = bounds.getEast() + pad;
+      const vMinLat = bounds.getSouth() - pad;
+      const vMaxLat = bounds.getNorth() + pad;
+
+      const path = new Path2D();
+      let hasAny = false;
+      const filter = params.filterAthlete;
+
+      for (const route of params.routes) {
+        if (filter !== null && route.name !== filter) continue;
+        const [rMinLon, rMinLat, rMaxLon, rMaxLat] = route.bbox;
+        if (rMaxLon < vMinLon || rMinLon > vMaxLon || rMaxLat < vMinLat || rMinLat > vMaxLat) {
+          continue;
+        }
+        const coords = route.coords;
+        if (coords.length < 2) continue;
+
+        let lastX = -1e9;
+        let lastY = -1e9;
+        let moved = false;
+        for (let i = 0; i < coords.length; i++) {
+          const p = map.project(coords[i]);
+          if (i === 0) {
+            path.moveTo(p.x, p.y);
+            lastX = p.x;
+            lastY = p.y;
+            moved = true;
+            hasAny = true;
+          } else {
+            const dx = p.x - lastX;
+            const dy = p.y - lastY;
+            if (i === coords.length - 1 || dx * dx + dy * dy >= 2.25) {
+              path.lineTo(p.x, p.y);
+              lastX = p.x;
+              lastY = p.y;
+            }
+          }
+        }
+        if (!moved) continue;
+      }
+
+      if (hasAny) {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = coreWidthPx * 1.55;
+        ctx.strokeStyle = "rgba(0,0,0,0.45)";
+        ctx.stroke(path);
+        ctx.lineWidth = coreWidthPx;
+        ctx.strokeStyle = "rgba(0,0,0,1)";
+        ctx.stroke(path);
+      }
+    };
+
+    map.on("render", drawFog);
+
     const ro = new ResizeObserver(() => {
       map.resize();
       map.triggerRepaint();
@@ -104,6 +221,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
 
     map.on("load", () => {
       map.addSource("territory-hexes", {
+        type: "geojson",
+        data: EMPTY_FC,
+      });
+      map.addSource("territory-routes", {
         type: "geojson",
         data: EMPTY_FC,
       });
@@ -134,7 +255,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         fogEdgeColor,
       ];
 
-      // 2D fill layer shaded by visit density
+      // 2D hex fill layer shaded by visit density
       map.addLayer({
         id: "hex-fill",
         type: "fill",
@@ -161,6 +282,64 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
           "line-color": isDark ? "rgba(255,255,255,0.22)" : "rgba(15,23,42,0.22)",
           "line-width": 0.7,
           "line-opacity": ["case", ["get", "isFilteredOut"], 0.15, 0.85],
+        },
+      });
+
+      // Street-level route heatmap layers (wide soft halo + crisp core)
+      const routeColorExpr: maplibregl.ExpressionSpecification = [
+        "match",
+        ["get", "team"],
+        "Srikar",
+        srikarColor,
+        "Ravi",
+        raviColor,
+        fogEdgeColor,
+      ];
+
+      map.addLayer({
+        id: "routes-glow",
+        type: "line",
+        source: "territory-routes",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": routeColorExpr,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 15, 9],
+          "line-blur": 3,
+          "line-opacity": [
+            "case",
+            ["get", "isFilteredOut"],
+            0.015,
+            ["get", "isFocused"],
+            isDark ? 0.28 : 0.2,
+            isDark ? 0.15 : 0.1,
+          ],
+        },
+      });
+
+      map.addLayer({
+        id: "routes-core",
+        type: "line",
+        source: "territory-routes",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": routeColorExpr,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.4, 15, 2.8],
+          "line-opacity": [
+            "case",
+            ["get", "isFilteredOut"],
+            0.03,
+            ["get", "isFocused"],
+            isDark ? 0.72 : 0.65,
+            isDark ? 0.42 : 0.36,
+          ],
         },
       });
 
@@ -199,7 +378,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         },
       });
 
-      // Invisible hit target layer for reliable hover popups in every mode
+      // Invisible hit target layer for reliable hover popups in hex modes
       map.addLayer({
         id: "hex-hit",
         type: "fill",
@@ -279,6 +458,9 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     });
 
     return () => {
+      map.off("render", drawFog);
+      fogCanvas.remove();
+      fogCanvasRef.current = null;
       popup.remove();
       ro.disconnect();
       map.remove();
@@ -288,23 +470,41 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleUrl, isDark, Boolean(dataset)]);
 
-  // Update GeoJSON sources and layer visibility whenever data/mode/3D changes
+  // Update GeoJSON sources, layer visibility, and smooth canvas fog params whenever data/mode changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !state) return;
 
     const hexSrc = map.getSource("territory-hexes") as maplibregl.GeoJSONSource | undefined;
+    const routesSrc = map.getSource("territory-routes") as maplibregl.GeoJSONSource | undefined;
     const fogSrc = map.getSource("territory-fog") as maplibregl.GeoJSONSource | undefined;
     hexSrc?.setData(state.hexGeoJson);
+    routesSrc?.setData(state.routesGeoJson);
     fogSrc?.setData(state.fogMaskGeoJson ?? EMPTY_FC);
 
-    const isFog = mode === "fog";
+    const isFog = effectiveMode === "fog";
+    const isSmoothFog = isFog && hasRoutes;
+    const isHexFog = isFog && !hasRoutes;
+    const isHeatmap = effectiveMode === "heatmap";
+    const isHexTurf = !isFog && !isHeatmap;
 
-    map.setLayoutProperty("hex-fill", "visibility", !isFog ? "visible" : "none");
-    map.setLayoutProperty("hex-outline", "visibility", !isFog ? "visible" : "none");
-    map.setLayoutProperty("fog-mask", "visibility", isFog ? "visible" : "none");
-    map.setLayoutProperty("fog-cleared-fill", "visibility", isFog ? "visible" : "none");
-    map.setLayoutProperty("fog-edge-line", "visibility", isFog ? "visible" : "none");
+    map.setLayoutProperty("hex-fill", "visibility", isHexTurf ? "visible" : "none");
+    map.setLayoutProperty("hex-outline", "visibility", isHexTurf ? "visible" : "none");
+    map.setLayoutProperty("routes-glow", "visibility", isHeatmap ? "visible" : "none");
+    map.setLayoutProperty("routes-core", "visibility", isHeatmap ? "visible" : "none");
+    map.setLayoutProperty("fog-mask", "visibility", isHexFog ? "visible" : "none");
+    map.setLayoutProperty("fog-cleared-fill", "visibility", isHexFog ? "visible" : "none");
+    map.setLayoutProperty("fog-edge-line", "visibility", isHexFog ? "visible" : "none");
+    map.setLayoutProperty("hex-hit", "visibility", isHeatmap || isSmoothFog ? "none" : "visible");
+    map.setLayoutProperty("hex-hover-line", "visibility", isHeatmap || isSmoothFog ? "none" : "visible");
+
+    fogDrawParamsRef.current = {
+      enabled: isSmoothFog,
+      isDark,
+      routes: state.fogRoutes,
+      filterAthlete,
+    };
+    map.triggerRepaint();
 
     if (!initialFitDoneRef.current && state.primaryBounds) {
       initialFitDoneRef.current = true;
@@ -314,7 +514,63 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         duration: 0,
       });
     }
-  }, [mapReady, state, mode]);
+  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete]);
+
+  // Update Heatmap route palette when switching between Teams and Everyone
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
+
+    if (heatmapColorMode === "everyone") {
+      map.setPaintProperty("routes-glow", "line-color", "#f59e0b");
+      map.setPaintProperty("routes-glow", "line-opacity", [
+        "case",
+        ["get", "isFilteredOut"],
+        0.015,
+        ["get", "isFocused"],
+        isDark ? 0.3 : 0.22,
+        isDark ? 0.14 : 0.1,
+      ]);
+      map.setPaintProperty("routes-core", "line-color", isDark ? "#fde047" : "#b45309");
+      map.setPaintProperty("routes-core", "line-opacity", [
+        "case",
+        ["get", "isFilteredOut"],
+        0.03,
+        ["get", "isFocused"],
+        isDark ? 0.78 : 0.7,
+        isDark ? 0.36 : 0.32,
+      ]);
+    } else {
+      const teamColorExpr: maplibregl.ExpressionSpecification = [
+        "match",
+        ["get", "team"],
+        "Srikar",
+        srikarColor,
+        "Ravi",
+        raviColor,
+        fogEdgeColor,
+      ];
+      map.setPaintProperty("routes-glow", "line-color", teamColorExpr);
+      map.setPaintProperty("routes-glow", "line-opacity", [
+        "case",
+        ["get", "isFilteredOut"],
+        0.015,
+        ["get", "isFocused"],
+        isDark ? 0.28 : 0.2,
+        isDark ? 0.15 : 0.1,
+      ]);
+      map.setPaintProperty("routes-core", "line-color", teamColorExpr);
+      map.setPaintProperty("routes-core", "line-opacity", [
+        "case",
+        ["get", "isFilteredOut"],
+        0.03,
+        ["get", "isFocused"],
+        isDark ? 0.72 : 0.65,
+        isDark ? 0.42 : 0.36,
+      ]);
+    }
+  }, [mapReady, isDark, heatmapColorMode, srikarColor, raviColor, fogEdgeColor]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -340,7 +596,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   if (loading) {
     return (
       <div className="flex min-h-[360px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
-        Loading territory hex grid...
+        Loading territory map...
       </div>
     );
   }
@@ -349,57 +605,49 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     return <EmptyState message={error ?? "Territory map data is not published yet."} />;
   }
 
-  const { totals, explorers, recentEvents } = state;
+  const { totals, explorers, recentEvents, clusters } = state;
   const totalControlled = totals.srikarHexes + totals.raviHexes + totals.contestedHexes || 1;
   const sPct = (totals.srikarHexes / totalControlled) * 100;
   const cPct = (totals.contestedHexes / totalControlled) * 100;
   const rPct = (totals.raviHexes / totalControlled) * 100;
-  const maxExplorerHexes = Math.max(...explorers.map((e) => e.uniqueHexes), 1);
+  const maxExplorerMetric = Math.max(
+    ...explorers.map((e) => (effectiveMode === "heatmap" ? e.activitiesCount : e.uniqueHexes)),
+    1,
+  );
+
+  const modeOptions: Array<{ value: TerritoryMode; label: string }> = [
+    { value: "turf_visits", label: "Turf War" },
+    { value: "turf_koth", label: "King of the Hill" },
+    ...(hasRoutes ? [{ value: "heatmap" as const, label: "Heatmap" }] : []),
+    { value: "fog", label: "Fog of World" },
+  ];
+
+  const subtitle =
+    dataset.sourceKind === "routes"
+      ? `${dataset.gpsActivities} GPS activities (${formatDateDisplay(dataset.dateRange.start)} – ${formatDateDisplay(dataset.dateRange.end)}) · Res 9 hexes & ${dataset.epsilonM ?? 3} m polylines`
+      : `${dataset.gpsActivities} recent GPS activities (${formatDateDisplay(dataset.dateRange.start)} – ${formatDateDisplay(dataset.dateRange.end)}) · Res 9 hex sample`;
 
   return (
     <div className="space-y-5">
       {/* Header & Controls */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
-              Territory
-            </h1>
-            <span className="font-mono-num rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              Prototype
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            {dataset.gpsActivities} recent GPS activities ({formatDateDisplay(dataset.dateRange.start)} –{" "}
-            {formatDateDisplay(dataset.dateRange.end)}) · H3 hex grid, raw coordinates discarded
-          </p>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+            Territory
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            value={mode}
-            onChange={(m) => setMode(m)}
-            options={[
-              { value: "turf_visits", label: "Turf War" },
-              { value: "turf_koth", label: "King of the Hill" },
-              { value: "fog", label: "Fog of World" },
-            ]}
-          />
-          <SegmentedControl
-            value={String(resolution) as "8" | "9" | "10"}
-            onChange={(v) => setResolution(Number(v) as TerritoryResolution)}
-            options={[
-              { value: "8", label: "Res 8" },
-              { value: "9", label: "Res 9" },
-              { value: "10", label: "Res 10" },
-            ]}
-          />
-        </div>
+        <SegmentedControl
+          value={effectiveMode}
+          onChange={(m) => setMode(m)}
+          options={modeOptions}
+        />
       </div>
 
-      {/* Control Scoreboard Strip */}
+      {/* Scoreboard Strip */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        {mode === "fog" ? (
+        {effectiveMode === "fog" ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div>
               <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
@@ -434,6 +682,44 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
               </div>
             </div>
           </div>
+        ) : effectiveMode === "heatmap" ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                GPS Routes
+              </div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+                {state.routeCount.toLocaleString("en-US")}
+              </div>
+            </div>
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                Total Distance
+              </div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+                {state.totalRouteDistanceKm.toLocaleString("en-US", {
+                  maximumFractionDigits: 0,
+                })}{" "}
+                km
+              </div>
+            </div>
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                Athletes
+              </div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+                {explorers.length}
+              </div>
+            </div>
+            <div>
+              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                Most Routes
+              </div>
+              <div className="mt-0.5 text-2xl font-bold text-[var(--text)]">
+                {explorers[0]?.name ?? "-"}
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-3 items-end gap-3">
@@ -452,10 +738,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
 
               <div className="text-center">
                 <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  {mode === "turf_visits" ? "Contested" : "Total"}
+                  {effectiveMode === "turf_visits" ? "Contested" : "Total"}
                 </div>
                 <div className="mt-0.5 font-mono-num text-sm font-semibold text-[var(--text-muted)]">
-                  {mode === "turf_visits"
+                  {effectiveMode === "turf_visits"
                     ? `${totals.contestedHexes} ${hexWord(totals.contestedHexes)}`
                     : `${totals.totalHexes} ${hexWord(totals.totalHexes)}`}
                 </div>
@@ -480,7 +766,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                 className="h-full transition-[width] duration-300"
                 style={{ width: `${sPct}%`, backgroundColor: srikarColor }}
               />
-              {mode === "turf_visits" && cPct > 0 && (
+              {effectiveMode === "turf_visits" && cPct > 0 && (
                 <div
                   className="h-full transition-[width] duration-300"
                   style={{ width: `${cPct}%`, backgroundColor: contestedColor }}
@@ -495,14 +781,28 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         )}
       </section>
 
-      {/* Main MapLibre H3 Canvas */}
+      {/* Main MapLibre Canvas */}
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
             <Layers className="h-3.5 w-3.5 text-[var(--text-subtle)]" />
             <span>
-              Res {resolution} ({resolution === 8 ? "~460 m" : resolution === 9 ? "~174 m" : "~66 m"} hex edge)
+              {effectiveMode === "heatmap"
+                ? `Street-level route heatmap · ${dataset.epsilonM ?? 3} m polylines`
+                : effectiveMode === "fog" && hasRoutes
+                  ? "Smooth path fog · ~55 m cleared corridor"
+                  : "Res 9 (~174 m hex edge)"}
             </span>
+            {effectiveMode === "heatmap" && (
+              <SegmentedControl
+                value={heatmapColorMode}
+                onChange={(v) => setHeatmapColorMode(v)}
+                options={[
+                  { value: "teams", label: "Teams" },
+                  { value: "everyone", label: "Everyone" },
+                ]}
+              />
+            )}
             {filterAthlete && (
               <button
                 type="button"
@@ -516,14 +816,17 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => flyToBounds(state.primaryBounds)}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-            >
-              <LocateFixed className="h-3 w-3" />
-              Auckland
-            </button>
+            {clusters.map((cluster, idx) => (
+              <button
+                key={cluster.label}
+                type="button"
+                onClick={() => flyToBounds(cluster.bounds)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                {idx === 0 && <LocateFixed className="h-3 w-3" />}
+                {cluster.label}
+              </button>
+            ))}
             <button
               type="button"
               onClick={() => flyToBounds(state.allBounds)}
@@ -538,21 +841,59 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
           <div ref={mapContainerRef} className="h-full w-full" />
 
           {/* Legend overlay */}
-          <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
-            {mode === "fog" ? (
-              <>
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm border"
-                    style={{ borderColor: fogEdgeColor, backgroundColor: "transparent" }}
-                  />
-                  Cleared terrain
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
-                  Unexplored fog
-                </span>
-              </>
+          <div className="pointer-events-none absolute left-3 top-3 z-10 flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+            {effectiveMode === "fog" ? (
+              hasRoutes ? (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm border border-[var(--border-strong)] bg-transparent" />
+                    Cleared trails
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
+                    Unexplored fog
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm border"
+                      style={{ borderColor: fogEdgeColor, backgroundColor: "transparent" }}
+                    />
+                    Cleared terrain
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
+                    Unexplored fog
+                  </span>
+                </>
+              )
+            ) : effectiveMode === "heatmap" ? (
+              heatmapColorMode === "everyone" ? (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm"
+                      style={{ backgroundColor: isDark ? "#fde047" : "#b45309" }}
+                    />
+                    All routes
+                  </span>
+                  <span className="text-[var(--text-subtle)]">Brighter = more overlap</span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: srikarColor }} />
+                    Srikar
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: raviColor }} />
+                    Ravi
+                  </span>
+                  <span className="text-[var(--text-subtle)]">Brighter = more overlap</span>
+                </>
+              )
             ) : (
               <>
                 <span className="flex items-center gap-1.5">
@@ -563,7 +904,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                   <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: raviColor }} />
                   Ravi
                 </span>
-                {mode === "turf_visits" && (
+                {effectiveMode === "turf_visits" && (
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: contestedColor }} />
                     Contested
@@ -594,7 +935,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         </div>
       </section>
 
-      {/* Bottom Balanced Bento: Explorer Leaderboard + Recent Territory Moves */}
+      {/* Bottom Balanced Bento: Standings + Recent Activities */}
       <div className="grid gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-7">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -607,7 +948,8 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
           <div className="divide-y divide-[var(--border)]">
             {explorers.map((exp, idx) => {
               const color = getTeamColor(exp.team, isDark);
-              const pct = Math.max(3, (exp.uniqueHexes / maxExplorerHexes) * 100);
+              const primaryValue = effectiveMode === "heatmap" ? exp.activitiesCount : exp.uniqueHexes;
+              const pct = Math.max(3, (primaryValue / maxExplorerMetric) * 100);
               const active = filterAthlete === exp.name;
               return (
                 <div
@@ -647,12 +989,25 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                       />
                     </div>
                     <div className="text-right tabular-nums">
-                      <div className="text-xs font-semibold text-[var(--text)]">
-                        {exp.uniqueHexes} hexes
-                      </div>
-                      <div className="text-[10px] text-[var(--text-subtle)]">
-                        {exp.areaKm2.toFixed(1)} km² · {exp.firstDiscoveries} new
-                      </div>
+                      {effectiveMode === "heatmap" ? (
+                        <>
+                          <div className="text-xs font-semibold text-[var(--text)]">
+                            {exp.activitiesCount} routes
+                          </div>
+                          <div className="text-[10px] text-[var(--text-subtle)]">
+                            {exp.distanceKm.toFixed(0)} km · {exp.uniqueHexes} hexes
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-xs font-semibold text-[var(--text)]">
+                            {exp.uniqueHexes} hexes
+                          </div>
+                          <div className="text-[10px] text-[var(--text-subtle)]">
+                            {exp.areaKm2.toFixed(1)} km² · {exp.firstDiscoveries} new
+                          </div>
+                        </>
+                      )}
                     </div>
                   </button>
                   <button
@@ -673,7 +1028,9 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         <Card className="lg:col-span-5">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--text)]">Recent Activities</h2>
-            <span className="text-[11px] text-[var(--text-subtle)]">Click to zoom</span>
+            <span className="text-[11px] text-[var(--text-subtle)]">
+              {filterAthlete ? `${filterAthlete} · click to zoom` : "Click to zoom"}
+            </span>
           </div>
 
           <div className="max-h-[420px] divide-y divide-[var(--border)] overflow-y-auto pr-1">
@@ -691,10 +1048,10 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                   />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-[var(--text)]">
-                      {ev.name} · {ev.type}
+                      {ev.name} · {ev.title || ev.type}
                     </div>
                     <div className="font-mono-num text-[10px] text-[var(--text-subtle)]">
-                      {formatDateDisplay(ev.dateStr)} · {ev.distanceKm.toFixed(1)} km ·{" "}
+                      {formatDateDisplay(ev.dateStr)} · {ev.type} · {ev.distanceKm.toFixed(1)} km ·{" "}
                       {formatEffort(ev.effort)} eff
                     </div>
                   </div>

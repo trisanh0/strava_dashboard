@@ -1,28 +1,45 @@
-import { cellArea, cellToBoundary, cellToLatLng, cellsToMultiPolygon } from "h3-js";
+import { cellArea, cellToBoundary, cellToLatLng, cellsToMultiPolygon, latLngToCell } from "h3-js";
 
 export type TerritoryResolution = 8 | 9 | 10;
-export type TerritoryMode = "turf_visits" | "turf_koth" | "fog";
+export type TerritoryMode = "turf_visits" | "turf_koth" | "heatmap" | "fog";
 export type TerritoryOwner = "Srikar" | "Ravi" | "Contested" | "Cleared";
+
+export const LOCKED_RESOLUTION: TerritoryResolution = 9;
 
 export interface TerritoryActivity {
   id: string;
   name: string;
   team: string;
   type: string;
+  title?: string;
   dateStr: string;
+  startTs?: number;
   distanceKm: number;
   effort: number;
+  poly?: string;
+  bbox?: [number, number, number, number];
+  /** Decoded GeoJSON coordinates [lon, lat] */
+  coords?: [number, number][];
   h3: Record<string, string[]>;
 }
 
 export interface TerritoryDataset {
+  sourceKind: "routes" | "sample";
   generatedAt: string;
+  epsilonM?: number;
   fetchedActivities: number;
   gpsActivities: number;
+  totalDistanceKm: number;
   skippedNoMap: number;
   skippedErrors: number;
   dateRange: { start: string; end: string };
   activities: TerritoryActivity[];
+}
+
+export interface TerritoryCluster {
+  label: string;
+  bounds: [[number, number], [number, number]];
+  count: number;
 }
 
 export interface TerritoryExplorer {
@@ -32,6 +49,7 @@ export interface TerritoryExplorer {
   areaKm2: number;
   firstDiscoveries: number;
   activitiesCount: number;
+  distanceKm: number;
   centroid: [number, number]; // [lon, lat]
 }
 
@@ -40,6 +58,7 @@ export interface TerritoryEvent {
   name: string;
   team: string;
   type: string;
+  title?: string;
   dateStr: string;
   distanceKm: number;
   effort: number;
@@ -74,31 +93,239 @@ export interface TerritoryHexProperties {
   isFilteredOut: boolean;
 }
 
+export interface TerritoryRouteProperties {
+  id: string;
+  name: string;
+  team: string;
+  type: string;
+  dateStr: string;
+  title: string;
+  distanceKm: number;
+  isFilteredOut: boolean;
+  isFocused: boolean;
+}
+
+export interface TerritoryFogRoute {
+  name: string;
+  bbox: [number, number, number, number];
+  coords: [number, number][];
+}
+
 export interface TerritoryState {
   hexGeoJson: GeoJSON.FeatureCollection<GeoJSON.Polygon, TerritoryHexProperties>;
+  routesGeoJson: GeoJSON.FeatureCollection<GeoJSON.LineString, TerritoryRouteProperties>;
+  fogRoutes: TerritoryFogRoute[];
   fogMaskGeoJson: GeoJSON.FeatureCollection<GeoJSON.Polygon> | null;
   totals: TerritoryTotals;
   explorers: TerritoryExplorer[];
   recentEvents: TerritoryEvent[];
+  clusters: TerritoryCluster[];
   primaryBounds: [[number, number], [number, number]] | null;
   allBounds: [[number, number], [number, number]] | null;
   maxVisits: number;
+  routeCount: number;
+  totalRouteDistanceKm: number;
 }
 
-export async function loadTerritorySample(): Promise<TerritoryDataset | null> {
-  const res = await fetch("/territory-sample.json", { cache: "no-store" });
-  if (res.status === 404) {
-    return null;
+const METERS_PER_DEG_LAT = 111320.0;
+
+/**
+ * Decode a Google Encoded Polyline (precision 1e5, encoded as lat/lon)
+ * into GeoJSON [lon, lat] coordinate pairs.
+ */
+export function decodePolyline(encoded: string): [number, number][] {
+  const coords: [number, number][] = [];
+  let idx = 0;
+  const len = encoded.length;
+  let lat = 0;
+  let lon = 0;
+
+  while (idx < len) {
+    let result = 0;
+    let shift = 0;
+    let b = 0;
+    do {
+      if (idx >= len) return coords;
+      b = encoded.charCodeAt(idx++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+    result = 0;
+    shift = 0;
+    do {
+      if (idx >= len) return coords;
+      b = encoded.charCodeAt(idx++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lon += result & 1 ? ~(result >> 1) : result >> 1;
+
+    coords.push([lon / 1e5, lat / 1e5]);
   }
-  if (!res.ok) {
-    throw new Error(`Failed to load territory data (HTTP ${res.status}).`);
-  }
-  const contentType = res.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().includes("json")) {
-    return null;
-  }
-  return (await res.json()) as TerritoryDataset;
+
+  return coords;
 }
+
+/**
+ * Convert GeoJSON [lon, lat] polyline coordinates into deduplicated H3 cells.
+ * Interpolates straight segments longer than 50 m so RDP-simplified routes do not skip hexes.
+ */
+export function polylineToH3Cells(
+  coords: [number, number][],
+  res: TerritoryResolution = LOCKED_RESOLUTION,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const add = (lon: number, lat: number) => {
+    const cell = latLngToCell(lat, lon, res);
+    if (!seen.has(cell)) {
+      seen.add(cell);
+      out.push(cell);
+    }
+  };
+
+  for (let i = 0; i < coords.length; i++) {
+    const [lon1, lat1] = coords[i];
+    add(lon1, lat1);
+
+    if (i < coords.length - 1) {
+      const [lon2, lat2] = coords[i + 1];
+      const meanLatRad = (((lat1 + lat2) / 2) * Math.PI) / 180;
+      const dy = (lat2 - lat1) * METERS_PER_DEG_LAT;
+      const dx = (lon2 - lon1) * METERS_PER_DEG_LAT * Math.cos(meanLatRad);
+      const distM = Math.hypot(dx, dy);
+
+      // Interpolate normal segments; avoid bridging huge GPS pause teleports (>50 km)
+      if (distM > 50 && distM <= 50000) {
+        const steps = Math.ceil(distM / 50);
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          add(lon1 + (lon2 - lon1) * t, lat1 + (lat2 - lat1) * t);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+interface RawRoutesPayload {
+  version?: number;
+  year?: number;
+  epsilonM?: number;
+  generatedAt?: string;
+  count?: number;
+  activities?: Array<{
+    id: string;
+    name: string;
+    team: string;
+    type: string;
+    title?: string;
+    dateStr: string;
+    startTs?: number;
+    distanceKm: number;
+    effort: number;
+    bbox?: [number, number, number, number];
+    poly?: string;
+  }>;
+}
+
+interface RawSamplePayload {
+  generatedAt: string;
+  fetchedActivities: number;
+  gpsActivities: number;
+  skippedNoMap: number;
+  skippedErrors: number;
+  dateRange: { start: string; end: string };
+  activities: TerritoryActivity[];
+}
+
+export async function loadTerritoryData(): Promise<TerritoryDataset | null> {
+  // Prefer canonical polyline dataset when available
+  const routesRes = await fetch("/routes-2026.json", { cache: "no-store" });
+  const routesCt = routesRes.headers.get("content-type") ?? "";
+  if (routesRes.ok && routesCt.toLowerCase().includes("json")) {
+    const raw = (await routesRes.json()) as RawRoutesPayload;
+    const rawActs = raw.activities ?? [];
+    const activities: TerritoryActivity[] = [];
+    let minDate = "";
+    let maxDate = "";
+    let totalDistanceKm = 0;
+
+    for (const a of rawActs) {
+      if (!a.poly) continue;
+      const coords = decodePolyline(a.poly);
+      if (coords.length < 2) continue;
+      const cells = polylineToH3Cells(coords, LOCKED_RESOLUTION);
+      if (cells.length === 0) continue;
+
+      if (!minDate || a.dateStr < minDate) minDate = a.dateStr;
+      if (!maxDate || a.dateStr > maxDate) maxDate = a.dateStr;
+      totalDistanceKm += Number(a.distanceKm) || 0;
+
+      activities.push({
+        id: String(a.id),
+        name: a.name,
+        team: a.team,
+        type: a.type,
+        title: a.title ?? "",
+        dateStr: a.dateStr,
+        startTs: a.startTs,
+        distanceKm: Number(a.distanceKm) || 0,
+        effort: Number(a.effort) || 0,
+        poly: a.poly,
+        bbox: a.bbox,
+        coords,
+        h3: { [String(LOCKED_RESOLUTION)]: cells },
+      });
+    }
+
+    return {
+      sourceKind: "routes",
+      generatedAt: raw.generatedAt ?? new Date().toISOString(),
+      epsilonM: raw.epsilonM,
+      fetchedActivities: activities.length,
+      gpsActivities: activities.length,
+      totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
+      skippedNoMap: 0,
+      skippedErrors: 0,
+      dateRange: { start: minDate, end: maxDate },
+      activities,
+    };
+  }
+
+  // Fallback to legacy local H3 sample
+  const sampleRes = await fetch("/territory-sample.json", { cache: "no-store" });
+  if (sampleRes.status === 404) {
+    return null;
+  }
+  if (!sampleRes.ok) {
+    throw new Error(`Failed to load territory data (HTTP ${sampleRes.status}).`);
+  }
+  const sampleCt = sampleRes.headers.get("content-type") ?? "";
+  if (!sampleCt.toLowerCase().includes("json")) {
+    return null;
+  }
+  const sample = (await sampleRes.json()) as RawSamplePayload;
+  const totalDistanceKm = sample.activities.reduce((sum, a) => sum + (Number(a.distanceKm) || 0), 0);
+
+  return {
+    sourceKind: "sample",
+    generatedAt: sample.generatedAt,
+    fetchedActivities: sample.fetchedActivities,
+    gpsActivities: sample.gpsActivities,
+    totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
+    skippedNoMap: sample.skippedNoMap,
+    skippedErrors: sample.skippedErrors,
+    dateRange: sample.dateRange,
+    activities: sample.activities,
+  };
+}
+
+export const loadTerritorySample = loadTerritoryData;
 
 function signedRingArea(ring: [number, number][]): number {
   let sum = 0;
@@ -125,10 +352,7 @@ function ensureWinding(ring: [number, number][], ccw: boolean): [number, number]
   return closed;
 }
 
-function buildFogMask(
-  cells: string[],
-  _allBounds: [[number, number], [number, number]],
-): GeoJSON.FeatureCollection<GeoJSON.Polygon> {
+function buildFogMask(cells: string[]): GeoJSON.FeatureCollection<GeoJSON.Polygon> {
   if (cells.length === 0) {
     return { type: "FeatureCollection", features: [] };
   }
@@ -188,6 +412,60 @@ function buildFogMask(
   };
 }
 
+const KNOWN_CLUSTERS: Array<{ label: string; lat: number; lon: number; radiusKm: number }> = [
+  { label: "Auckland", lat: -36.88, lon: 174.82, radiusKm: 35 },
+  { label: "Tauranga", lat: -37.6878, lon: 176.1651, radiusKm: 18 },
+  { label: "Sydney", lat: -33.8688, lon: 151.2093, radiusKm: 28 },
+];
+
+function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const meanLatRad = (((lat1 + lat2) / 2) * Math.PI) / 180;
+  const dy = (lat2 - lat1) * 111.32;
+  const dx = (lon2 - lon1) * 111.32 * Math.cos(meanLatRad);
+  return Math.hypot(dx, dy);
+}
+
+function computeCoordsBbox(coords: [number, number][]): [number, number, number, number] {
+  let minLon = Infinity;
+  let minLat = Infinity;
+  let maxLon = -Infinity;
+  let maxLat = -Infinity;
+  for (const [lon, lat] of coords) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return [minLon, minLat, maxLon, maxLat];
+}
+
+function densestCentroid(pts: Array<[number, number]>): [number, number] {
+  if (pts.length === 0) return [174.7633, -36.8485];
+  const buckets = new Map<string, Array<[number, number]>>();
+  for (const pt of pts) {
+    const key = `${Math.floor(pt[1] / 2)}_${Math.floor(pt[0] / 2)}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(pt);
+  }
+  let best: Array<[number, number]> = pts;
+  for (const list of buckets.values()) {
+    if (best === pts || list.length > best.length) {
+      best = list;
+    }
+  }
+  let lonSum = 0;
+  let latSum = 0;
+  for (const [lon, lat] of best) {
+    lonSum += lon;
+    latSum += lat;
+  }
+  return [lonSum / best.length, latSum / best.length];
+}
+
 interface CellAccumulator {
   h3: string;
   areaKm2: number;
@@ -206,13 +484,16 @@ interface CellAccumulator {
 
 export function computeTerritoryState(
   dataset: TerritoryDataset,
-  res: TerritoryResolution,
   mode: TerritoryMode,
   filterAthlete: string | null,
+  res: TerritoryResolution = LOCKED_RESOLUTION,
 ): TerritoryState {
   const resKey = String(res);
   const chronological = [...dataset.activities].sort(
-    (a, b) => a.dateStr.localeCompare(b.dateStr) || a.id.localeCompare(b.id),
+    (a, b) =>
+      (a.startTs ?? 0) - (b.startTs ?? 0) ||
+      a.dateStr.localeCompare(b.dateStr) ||
+      a.id.localeCompare(b.id),
   );
 
   const cellMap = new Map<string, CellAccumulator>();
@@ -225,15 +506,44 @@ export function computeTerritoryState(
       areaKm2: number;
       firstDiscoveries: number;
       activitiesCount: number;
-      latSum: number;
-      lonSum: number;
-      ptCount: number;
+      distanceKm: number;
+      points: Array<[number, number]>;
     }
   >();
 
   const eventsAsc: TerritoryEvent[] = [];
+  const routeFeatures: GeoJSON.Feature<GeoJSON.LineString, TerritoryRouteProperties>[] = [];
+  const fogRoutes: TerritoryFogRoute[] = [];
+  let totalRouteDistanceKm = 0;
 
   for (const act of chronological) {
+    if (act.coords && act.coords.length >= 2) {
+      totalRouteDistanceKm += act.distanceKm;
+      fogRoutes.push({
+        name: act.name,
+        bbox: act.bbox ?? computeCoordsBbox(act.coords),
+        coords: act.coords,
+      });
+      routeFeatures.push({
+        type: "Feature",
+        properties: {
+          id: act.id,
+          name: act.name,
+          team: act.team,
+          type: act.type,
+          dateStr: act.dateStr,
+          title: act.title ?? "",
+          distanceKm: act.distanceKm,
+          isFilteredOut: filterAthlete !== null && act.name !== filterAthlete,
+          isFocused: filterAthlete !== null && act.name === filterAthlete,
+        },
+        geometry: {
+          type: "LineString",
+          coordinates: act.coords,
+        },
+      });
+    }
+
     const cells = act.h3[resKey] ?? [];
     if (cells.length === 0) continue;
 
@@ -246,13 +556,13 @@ export function computeTerritoryState(
         areaKm2: 0,
         firstDiscoveries: 0,
         activitiesCount: 0,
-        latSum: 0,
-        lonSum: 0,
-        ptCount: 0,
+        distanceKm: 0,
+        points: [],
       };
       explorerAgg.set(act.name, exp);
     }
     exp.activitiesCount += 1;
+    exp.distanceKm += act.distanceKm;
 
     let newHexes = 0;
     let flippedHexes = 0;
@@ -304,9 +614,7 @@ export function computeTerritoryState(
         exp.hexSet.add(h3);
         exp.areaKm2 += acc.areaKm2;
       }
-      exp.latSum += acc.lat;
-      exp.lonSum += acc.lon;
-      exp.ptCount += 1;
+      exp.points.push([acc.lon, acc.lat]);
 
       actLatSum += acc.lat;
       actLonSum += acc.lon;
@@ -317,6 +625,7 @@ export function computeTerritoryState(
       name: act.name,
       team: act.team,
       type: act.type,
+      title: act.title,
       dateStr: act.dateStr,
       distanceKm: act.distanceKm,
       effort: act.effort,
@@ -405,6 +714,7 @@ export function computeTerritoryState(
 
   let allBounds: [[number, number], [number, number]] | null = null;
   let primaryBounds: [[number, number], [number, number]] | null = null;
+  const clusters: TerritoryCluster[] = [];
 
   if (lats.length > 0) {
     allBounds = [
@@ -412,48 +722,69 @@ export function computeTerritoryState(
       [Math.max(...lons), Math.max(...lats)],
     ];
 
-    // Prefer Auckland cluster if present, otherwise pick the densest 2deg x 2deg cluster
-    const aklLats: number[] = [];
-    const aklLons: number[] = [];
-    const buckets = new Map<string, { lats: number[]; lons: number[] }>();
-    for (let i = 0; i < lats.length; i++) {
-      if (Math.abs(lats[i] - -36.8485) <= 1.2 && Math.abs(lons[i] - 174.7633) <= 1.2) {
-        aklLats.push(lats[i]);
-        aklLons.push(lons[i]);
+    for (const def of KNOWN_CLUSTERS) {
+      let minLon = Infinity;
+      let maxLon = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      let count = 0;
+      for (let i = 0; i < lats.length; i++) {
+        if (approxDistKm(lats[i], lons[i], def.lat, def.lon) <= def.radiusKm) {
+          if (lons[i] < minLon) minLon = lons[i];
+          if (lons[i] > maxLon) maxLon = lons[i];
+          if (lats[i] < minLat) minLat = lats[i];
+          if (lats[i] > maxLat) maxLat = lats[i];
+          count += 1;
+        }
       }
-      const key = `${Math.floor(lats[i] / 2)}_${Math.floor(lons[i] / 2)}`;
-      let b = buckets.get(key);
-      if (!b) {
-        b = { lats: [], lons: [] };
-        buckets.set(key, b);
+      if (count >= 3) {
+        clusters.push({
+          label: def.label,
+          bounds: [
+            [minLon, minLat],
+            [maxLon, maxLat],
+          ],
+          count,
+        });
       }
-      b.lats.push(lats[i]);
-      b.lons.push(lons[i]);
     }
 
-    if (aklLats.length > 0) {
-      primaryBounds = [
-        [Math.min(...aklLons), Math.min(...aklLats)],
-        [Math.max(...aklLons), Math.max(...aklLats)],
-      ];
+    clusters.sort((a, b) => {
+      if (a.label === "Auckland") return -1;
+      if (b.label === "Auckland") return 1;
+      return b.count - a.count;
+    });
+
+    if (clusters.length > 0) {
+      primaryBounds = clusters[0].bounds;
     } else {
+      const buckets = new Map<string, { lats: number[]; lons: number[] }>();
+      for (let i = 0; i < lats.length; i++) {
+        const key = `${Math.floor(lats[i] / 2)}_${Math.floor(lons[i] / 2)}`;
+        let b = buckets.get(key);
+        if (!b) {
+          b = { lats: [], lons: [] };
+          buckets.set(key, b);
+        }
+        b.lats.push(lats[i]);
+        b.lons.push(lons[i]);
+      }
       let best: { lats: number[]; lons: number[] } | null = null;
       for (const b of buckets.values()) {
         if (!best || b.lats.length > best.lats.length) best = b;
       }
-      if (best && best.lats.length > 0) {
-        primaryBounds = [
-          [Math.min(...best.lons), Math.min(...best.lats)],
-          [Math.max(...best.lons), Math.max(...best.lats)],
-        ];
-      } else {
-        primaryBounds = allBounds;
-      }
+      primaryBounds =
+        best && best.lats.length > 0
+          ? [
+              [Math.min(...best.lons), Math.min(...best.lats)],
+              [Math.max(...best.lons), Math.max(...best.lats)],
+            ]
+          : allBounds;
     }
   }
 
   const fogMaskGeoJson =
-    mode === "fog" && allBounds ? buildFogMask(allCellIds, allBounds) : null;
+    mode === "fog" && allBounds && routeFeatures.length === 0 ? buildFogMask(allCellIds) : null;
 
   const explorers: TerritoryExplorer[] = Array.from(explorerAgg.values())
     .map((e) => ({
@@ -463,15 +794,24 @@ export function computeTerritoryState(
       areaKm2: Number(e.areaKm2.toFixed(2)),
       firstDiscoveries: e.firstDiscoveries,
       activitiesCount: e.activitiesCount,
-      centroid: [e.lonSum / Math.max(1, e.ptCount), e.latSum / Math.max(1, e.ptCount)] as [
-        number,
-        number,
-      ],
+      distanceKm: Number(e.distanceKm.toFixed(1)),
+      centroid: densestCentroid(e.points),
     }))
-    .sort((a, b) => b.uniqueHexes - a.uniqueHexes || b.firstDiscoveries - a.firstDiscoveries);
+    .sort((a, b) =>
+      mode === "heatmap"
+        ? b.activitiesCount - a.activitiesCount || b.distanceKm - a.distanceKm
+        : b.uniqueHexes - a.uniqueHexes || b.firstDiscoveries - a.firstDiscoveries,
+    );
+
+  const recentDesc = [...eventsAsc].reverse();
+  const recentEvents = filterAthlete
+    ? recentDesc.filter((ev) => ev.name === filterAthlete).slice(0, 20)
+    : recentDesc.slice(0, 20);
 
   return {
     hexGeoJson: { type: "FeatureCollection", features },
+    routesGeoJson: { type: "FeatureCollection", features: routeFeatures },
+    fogRoutes,
     fogMaskGeoJson,
     totals: {
       srikarHexes,
@@ -484,9 +824,12 @@ export function computeTerritoryState(
       totalKm2: Number(totalKm2.toFixed(2)),
     },
     explorers,
-    recentEvents: [...eventsAsc].reverse().slice(0, 15),
+    recentEvents,
+    clusters,
     primaryBounds,
     allBounds,
     maxVisits,
+    routeCount: routeFeatures.length,
+    totalRouteDistanceKm: Number(totalRouteDistanceKm.toFixed(1)),
   };
 }
