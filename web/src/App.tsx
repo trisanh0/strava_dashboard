@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell, type TabId, TABS } from "./components/AppShell";
 import { AthleteDrawer } from "./components/AthleteDrawer";
+import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { COMPETITION_YEAR } from "./lib/constants";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { SeasonView } from "./views/SeasonView";
@@ -60,7 +61,13 @@ export function App() {
 
   const [isDark, setIsDark] = useState(() => {
     const saved = window.localStorage.getItem("sleepcomp-theme");
-    return saved ? saved === "dark" : true;
+    if (saved === "dark") return true;
+    if (saved === "light") return false;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+
+  const [confettiEnabled, setConfettiEnabled] = useState(() => {
+    return window.localStorage.getItem("sleepcomp-confetti") !== "off";
   });
 
   const [route, setRoute] = useState<RouteState>(() => {
@@ -78,8 +85,36 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
-    window.localStorage.setItem("sleepcomp-theme", isDark ? "dark" : "light");
   }, [isDark]);
+
+  // Track device light/dark preference when the user hasn't set a manual override
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => {
+      const saved = window.localStorage.getItem("sleepcomp-theme");
+      if (saved !== "dark" && saved !== "light") {
+        setIsDark(e.matches);
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const handleToggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      window.localStorage.setItem("sleepcomp-theme", next ? "dark" : "light");
+      return next;
+    });
+  };
+
+  const handleToggleConfetti = () => {
+    setConfettiEnabled((prev) => {
+      const next = !prev;
+      window.localStorage.setItem("sleepcomp-confetti", next ? "on" : "off");
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onHashChange = () => {
@@ -168,6 +203,8 @@ export function App() {
 
   return (
     <>
+      <ConfettiCanvas enabled={confettiEnabled} isDark={isDark} />
+
       <AppShell
         activeTab={route.tab}
         onSelectTab={(tab) => {
@@ -175,7 +212,9 @@ export function App() {
           window.scrollTo({ top: 0 });
         }}
         isDark={isDark}
-        onToggleTheme={() => setIsDark((d) => !d)}
+        onToggleTheme={handleToggleTheme}
+        confettiEnabled={confettiEnabled}
+        onToggleConfetti={handleToggleConfetti}
         onRefresh={() => void fetchData(true)}
         refreshing={refreshing}
         dataSource={dataSource}

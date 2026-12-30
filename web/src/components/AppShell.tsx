@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Moon, RefreshCw, Sun } from "lucide-react";
+import { Moon, PartyPopper, RefreshCw, Sun } from "lucide-react";
 
 export type TabId = "season" | "replay" | "matchups" | "territory" | "log";
 
@@ -16,6 +16,8 @@ interface AppShellProps {
   onSelectTab: (tab: TabId) => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  confettiEnabled: boolean;
+  onToggleConfetti: () => void;
   onRefresh: () => void;
   refreshing: boolean;
   dataSource: "live" | "cache" | "snapshot";
@@ -27,6 +29,8 @@ export function AppShell({
   onSelectTab,
   isDark,
   onToggleTheme,
+  confettiEnabled,
+  onToggleConfetti,
   onRefresh,
   refreshing,
   dataSource,
@@ -85,7 +89,7 @@ export function AppShell({
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <span
               className="hidden items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)] md:inline-flex"
               title={`Data source: ${sourceLabel}`}
@@ -101,6 +105,20 @@ export function AppShell({
               />
               {sourceLabel}
             </span>
+            <button
+              type="button"
+              onClick={onToggleConfetti}
+              aria-pressed={confettiEnabled}
+              title={confettiEnabled ? "Disable confetti" : "Enable confetti"}
+              aria-label={confettiEnabled ? "Disable confetti" : "Enable confetti"}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                confettiEnabled
+                  ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-subtle)] opacity-70 hover:border-[var(--border-strong)] hover:text-[var(--text)] hover:opacity-100"
+              }`}
+            >
+              <PartyPopper className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               onClick={onRefresh}
