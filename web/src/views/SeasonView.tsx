@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Pause, Play, RotateCcw } from "lucide-react";
+import { memo, useMemo, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import type * as echarts from "echarts";
 import { ActivityMatrix } from "../components/ActivityMatrix";
 import { EChart, chartThemeColors } from "../components/EChart";
@@ -30,12 +30,13 @@ interface SeasonViewProps {
   year: number;
   todayStr: string;
   isDark: boolean;
+  me?: string | null;
   onOpenAthlete: (athlete: string) => void;
   onOpenMatchup: (a1: string, a2: string) => void;
 }
 
 type LadderMetric = "effort" | "distanceKm" | "elevationM" | "sessions";
-type LadderScope = "replay" | "month" | "30d";
+type LadderScope = "year" | "month" | "30d";
 
 const ROW_H = 52;
 
@@ -234,11 +235,13 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
 const TeamRosterShareCard = memo(function TeamRosterShareCard({
   yearActivities,
   winProb,
+  me,
   isDark,
   onOpenAthlete,
 }: {
   yearActivities: Activity[];
   winProb: ReturnType<typeof runMonteCarloWinProb>;
+  me: string | null;
   isDark: boolean;
   onOpenAthlete: (athlete: string) => void;
 }) {
@@ -275,6 +278,15 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
     }
     return null;
   }, [hoveredName, teams]);
+
+  const myMember = useMemo(() => {
+    if (!me) return null;
+    for (const t of teams) {
+      const found = t.members.find((m) => m.name === me);
+      if (found) return found;
+    }
+    return null;
+  }, [me, teams]);
 
   const srikarOpacities = isDark
     ? [1, 0.82, 0.66, 0.5, 0.36, 0.24]
@@ -321,6 +333,7 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
               <div className="flex h-6 w-full gap-[2px] overflow-hidden rounded-md bg-[var(--surface-subtle)]">
                 {t.members.map((m, idx) => {
                   const isHovered = hoveredName === m.name;
+                  const isMe = Boolean(me && m.name === me);
                   const dimmed = hoveredName !== null && !isHovered;
                   return (
                     <button
@@ -335,7 +348,9 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
                         backgroundColor: baseColor,
                         opacity: dimmed ? 0.28 : (srikarOpacities[idx] ?? 0.2),
                       }}
-                      className="flex h-full min-w-[4px] items-center justify-center overflow-hidden text-[10px] font-semibold text-white transition-opacity focus:outline-none"
+                      className={`flex h-full min-w-[4px] items-center justify-center overflow-hidden text-[10px] font-semibold text-white transition-opacity focus:outline-none ${
+                        isMe ? "ring-2 ring-inset ring-white/85" : ""
+                      }`}
                       aria-label={`${m.name} contributes ${m.sharePct.toFixed(1)}% of Team ${t.team}`}
                     >
                       {m.sharePct >= 17 && (
@@ -363,6 +378,15 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
               {hoveredMember.sharePct.toFixed(1)}% · {formatEffort(hoveredMember.effort)}
             </span>
           </div>
+        ) : myMember ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[var(--text)]">
+              Your share: {myMember.name}
+            </span>
+            <span className="font-mono-num text-[var(--text)]">
+              {myMember.sharePct.toFixed(1)}% · {formatEffort(myMember.effort)} eff
+            </span>
+          </div>
         ) : (
           <span className="text-[var(--text-subtle)]">
             Hover a segment to see share
@@ -378,6 +402,7 @@ export function SeasonView({
   year,
   todayStr,
   isDark,
+  me = null,
   onOpenAthlete,
   onOpenMatchup,
 }: SeasonViewProps) {
@@ -387,78 +412,9 @@ export function SeasonView({
   );
   const lastDayIdx = Math.max(0, replayIndex.dates.length - 1);
 
-  const [replayDayIdx, setReplayDayIdx] = useState<number>(lastDayIdx);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<1 | 2>(1);
-  const [scrubbing, setScrubbing] = useState(false);
   const [leadMode, setLeadMode] = useState<"margin" | "totals">("margin");
   const [ladderMetric, setLadderMetric] = useState<LadderMetric>("effort");
-  const [ladderScope, setLadderScope] = useState<LadderScope>("replay");
-
-  const prevLastIdxRef = useRef(lastDayIdx);
-  useEffect(() => {
-    if (prevLastIdxRef.current !== lastDayIdx) {
-      setReplayDayIdx(lastDayIdx);
-      prevLastIdxRef.current = lastDayIdx;
-    }
-  }, [lastDayIdx]);
-
-  // Smooth 60fps requestAnimationFrame daily replay engine
-  useEffect(() => {
-    if (!playing || lastDayIdx <= 0) return;
-    let rafId = 0;
-    let lastTs = performance.now();
-    let acc = replayDayIdx;
-    const daysPerSec = speed === 2 ? 84 : 42;
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
-      lastTs = now;
-      acc += dt * daysPerSec;
-      const nextIdx = Math.min(lastDayIdx, Math.floor(acc));
-      setReplayDayIdx((prev) => (prev === nextIdx ? prev : nextIdx));
-      if (nextIdx >= lastDayIdx) {
-        setPlaying(false);
-        return;
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, speed, lastDayIdx]);
-
-  const handleTogglePlay = useCallback(() => {
-    if (playing) {
-      setPlaying(false);
-      return;
-    }
-    if (replayDayIdx >= lastDayIdx) {
-      setReplayDayIdx(0);
-    }
-    setPlaying(true);
-  }, [playing, replayDayIdx, lastDayIdx]);
-
-  const handleScrubStart = useCallback(() => {
-    setPlaying(false);
-    setScrubbing(true);
-  }, []);
-
-  const handleScrubDay = useCallback((idx: number) => {
-    setReplayDayIdx(idx);
-  }, []);
-
-  useEffect(() => {
-    if (!scrubbing) return;
-    const stop = () => setScrubbing(false);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-    return () => {
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-  }, [scrubbing]);
+  const [ladderScope, setLadderScope] = useState<LadderScope>("year");
 
   const srikarColor = getTeamColor("Srikar", isDark);
   const raviColor = getTeamColor("Ravi", isDark);
@@ -469,7 +425,7 @@ export function SeasonView({
     [yearActivities, todayStr],
   );
 
-  const safeDayIdx = Math.max(0, Math.min(lastDayIdx, replayDayIdx));
+  const safeDayIdx = lastDayIdx;
   const frame = replayIndex.frames[safeDayIdx];
   const prev30Idx = Math.max(0, safeDayIdx - 30);
   const prevFrame = replayIndex.frames[prev30Idx];
@@ -489,7 +445,7 @@ export function SeasonView({
   // Ladder data — always contains full canonical roster for smooth FLIP transitions
   const ladderMap = useMemo(() => {
     let base: DailyReplayAthlete[];
-    if (ladderScope === "replay" && frame) {
+    if (ladderScope === "year" && frame) {
       base = frame.athletes;
     } else if (ladderScope === "month" && frame) {
       const mActs = yearActivities.filter((a) => a.monthNum === frame.monthNum);
@@ -567,7 +523,6 @@ export function SeasonView({
   const leadTeam = srikarPts >= raviPts ? "Srikar" : "Ravi";
   const leadDiff = Math.abs(srikarPts - raviPts);
   const activeMonth = frame?.monthNum ?? 12;
-  const sliderPct = lastDayIdx > 0 ? (safeDayIdx / lastDayIdx) * 100 : 100;
   const monthsElapsed = frame ? frame.monthNum : 12;
 
   const metricLabel = (row: DailyReplayAthlete): { primary: string; secondary: string } => {
@@ -597,7 +552,7 @@ export function SeasonView({
 
   return (
     <div className="space-y-6">
-      {/* 1. Broadcast Scoreboard + Smooth 60fps Timeline Scrubber */}
+      {/* 1. Season Scoreboard */}
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="p-5 sm:p-7">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -641,14 +596,14 @@ export function SeasonView({
             </div>
           </div>
 
-          {/* 1:1 tug-of-war bar — zero transition lag while playing or scrubbing */}
+          {/* 1:1 tug-of-war bar */}
           <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
             <div
-              className={`h-full ${playing || scrubbing ? "transition-none" : "transition-[width] duration-300"}`}
+              className="h-full transition-[width] duration-300"
               style={{ width: `${srikarPct}%`, backgroundColor: srikarColor }}
             />
             <div
-              className={`h-full ${playing || scrubbing ? "transition-none" : "transition-[width] duration-300"}`}
+              className="h-full transition-[width] duration-300"
               style={{ width: `${100 - srikarPct}%`, backgroundColor: raviColor }}
             />
           </div>
@@ -689,113 +644,13 @@ export function SeasonView({
             </div>
           </div>
         </div>
-
-        {/* Continuous Timeline Scrubber + Month Quick-Jumps */}
-        <div className="space-y-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleTogglePlay}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-hover)]"
-              aria-label={playing ? "Pause season replay" : "Play season replay"}
-            >
-              {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              <span>{playing ? "Pause" : "Replay"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSpeed((s) => (s === 1 ? 2 : 1))}
-              className="font-mono-num inline-flex h-7 shrink-0 items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-              title="Toggle playback speed"
-              aria-label={`Playback speed ${speed}x`}
-            >
-              {speed}x
-            </button>
-
-            {/* Range track with live fill bar */}
-            <div className="relative flex h-5 flex-1 items-center">
-              <div className="pointer-events-none h-1 w-full overflow-hidden rounded-full bg-[var(--border-strong)]">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${sliderPct}%`,
-                    backgroundColor: leadTeam === "Srikar" ? srikarColor : raviColor,
-                  }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={lastDayIdx}
-                value={safeDayIdx}
-                onPointerDown={handleScrubStart}
-                onChange={(e) => {
-                  setPlaying(false);
-                  setReplayDayIdx(Number(e.target.value));
-                }}
-                aria-label="Scrub season timeline day by day"
-                className="replay-slider absolute inset-0 h-5 w-full"
-              />
-            </div>
-
-            {safeDayIdx < lastDayIdx && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaying(false);
-                  setReplayDayIdx(lastDayIdx);
-                }}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[10.5px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-                title="Jump to latest date"
-                aria-label="Reset to latest date"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span className="hidden sm:inline">Latest</span>
-              </button>
-            )}
-          </div>
-
-          <div className="no-scrollbar flex items-center justify-between gap-1 overflow-x-auto pl-0 sm:pl-[104px]">
-            {replayIndex.monthEndIndices.map((m) => {
-              const active = m.monthNum === activeMonth && safeDayIdx === m.dayIdx;
-              const current = m.monthNum === activeMonth;
-              return (
-                <button
-                  key={m.label}
-                  type="button"
-                  onClick={() => {
-                    setPlaying(false);
-                    setReplayDayIdx(m.dayIdx);
-                  }}
-                  className={`font-mono-num shrink-0 rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                    active
-                      ? "bg-[var(--text)] text-[var(--bg)]"
-                      : current
-                        ? "bg-[var(--surface)] text-[var(--text)]"
-                        : m.monthNum < activeMonth
-                          ? "text-[var(--text-muted)] hover:text-[var(--text)]"
-                          : "text-[var(--text-subtle)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </section>
 
-      {/* 2. The Season Swing — Native Interactive SVG with Pointer Scrubbing */}
+      {/* 2. The Season Swing — Native Interactive SVG */}
       <Card>
         <div className="mb-2 space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-baseline gap-x-2.5">
-              <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
-              <span className="text-[11px] text-[var(--text-subtle)]">
-                Drag to scrub
-              </span>
-            </div>
+            <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
             <SegmentedControl
               value={leadMode}
               onChange={setLeadMode}
@@ -838,8 +693,6 @@ export function SeasonView({
           playDayIdx={safeDayIdx}
           mode={leadMode}
           isDark={isDark}
-          onScrubStart={handleScrubStart}
-          onScrubDay={handleScrubDay}
         />
       </Card>
 
@@ -850,7 +703,7 @@ export function SeasonView({
             <div>
               <h2 className="text-sm font-semibold text-[var(--text)]">Individual Standings</h2>
               <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
-                {ladderScope === "replay"
+                {ladderScope === "year"
                   ? "Rank change vs 30 days ago · Click a row for profile"
                   : "Click a row for profile"}
               </p>
@@ -860,15 +713,7 @@ export function SeasonView({
                 value={ladderScope}
                 onChange={setLadderScope}
                 options={[
-                  {
-                    value: "replay",
-                    label:
-                      safeDayIdx === lastDayIdx
-                        ? "Year"
-                        : frame
-                          ? formatDateDisplay(frame.dateStr).replace(/, \d{4}$/, "")
-                          : "Year",
-                  },
+                  { value: "year", label: "Year" },
                   {
                     value: "month",
                     label: frame
@@ -904,10 +749,11 @@ export function SeasonView({
               const pct = row[ladderMetric] > 0 ? Math.max(2, (row[ladderMetric] / ladderMap.maxVal) * 100) : 0;
               const { primary, secondary } = metricLabel(row);
 
-              const showDelta = ladderScope === "replay" && ladderMetric === "effort" && safeDayIdx >= 30;
+              const showDelta = ladderScope === "year" && ladderMetric === "effort" && safeDayIdx >= 30;
               const prevRank = prevRankMap.get(row.name);
               const rankDelta = showDelta && prevRank !== undefined ? prevRank - row.rank : 0;
 
+              const isMe = Boolean(me && row.name === me);
               return (
                 <button
                   key={row.name}
@@ -917,8 +763,8 @@ export function SeasonView({
                     height: `${ROW_H}px`,
                     transform: `translateY(${rankIdx * ROW_H}px)`,
                   }}
-                  className={`group absolute inset-x-0 top-0 grid w-full grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border)] px-1.5 text-left transition-transform hover:bg-[var(--surface-subtle)] sm:grid-cols-[48px_92px_minmax(0,1fr)_72px_92px] ${
-                    playing ? "duration-150 ease-linear" : "duration-300 ease-out"
+                  className={`group absolute inset-x-0 top-0 grid w-full grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border)] px-1.5 text-left transition-transform duration-300 ease-out hover:bg-[var(--surface-subtle)] sm:grid-cols-[48px_118px_minmax(0,1fr)_72px_92px] ${
+                    isMe ? "rounded-md bg-[var(--surface-subtle)]/90 ring-1 ring-inset ring-[var(--border-strong)]" : ""
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
@@ -945,13 +791,16 @@ export function SeasonView({
                     <span className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
                       {row.name}
                     </span>
+                    {isMe && (
+                      <span className="font-mono-num shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1 py-0.5 text-[9px] font-medium uppercase leading-none tracking-wider text-[var(--text-muted)]">
+                        You
+                      </span>
+                    )}
                   </div>
 
                   <div className="hidden h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:block">
                     <div
-                      className={`h-full rounded-full ${
-                        playing || scrubbing ? "transition-none" : "transition-[width] duration-300"
-                      }`}
+                      className="h-full rounded-full transition-[width] duration-300"
                       style={{ width: `${pct}%`, backgroundColor: color, opacity: 0.85 }}
                     />
                   </div>
@@ -1027,6 +876,7 @@ export function SeasonView({
           <TeamRosterShareCard
             yearActivities={yearActivities}
             winProb={winProb}
+            me={me}
             isDark={isDark}
             onOpenAthlete={onOpenAthlete}
           />
@@ -1162,6 +1012,7 @@ export function SeasonView({
         yearActivities={yearActivities}
         todayStr={todayStr}
         isDark={isDark}
+        me={me}
         onOpenAthlete={onOpenAthlete}
       />
 
@@ -1171,6 +1022,7 @@ export function SeasonView({
           <SessionLandscape
             yearActivities={yearActivities}
             isDark={isDark}
+            me={me}
             onOpenAthlete={onOpenAthlete}
           />
         </div>

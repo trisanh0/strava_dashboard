@@ -14,13 +14,20 @@ import {
 
 interface TerritoryViewProps {
   isDark: boolean;
+  me?: string | null;
+  myTeam?: string | null;
   onOpenAthlete: (athlete: string) => void;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const hexWord = (n: number) => (n === 1 ? "hex" : "hexes");
 
-export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
+export function TerritoryView({
+  isDark,
+  me = null,
+  myTeam = null,
+  onOpenAthlete,
+}: TerritoryViewProps) {
   const [dataset, setDataset] = useState<TerritoryDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +36,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
   const [fogBasemap, setFogBasemap] = useState<"satellite" | "map">("satellite");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
+  const [filterTeam, setFilterTeam] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -38,10 +46,17 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
     enabled: boolean;
     isDark: boolean;
     satellite: boolean;
-    routes: Array<{ name: string; bbox: [number, number, number, number]; coords: [number, number][] }>;
+    routes: Array<{ name: string; team: string; bbox: [number, number, number, number]; coords: [number, number][] }>;
     filterAthlete: string | null;
-  }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null });
+    filterTeam: string | null;
+  }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null, filterTeam: null });
   const initialFitDoneRef = useRef(false);
+
+  // Clear stale quick filters when switching active profile
+  useEffect(() => {
+    setFilterAthlete(null);
+    setFilterTeam(null);
+  }, [me, myTeam]);
 
   useEffect(() => {
     let active = true;
@@ -65,8 +80,11 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   }, []);
 
   const state = useMemo(
-    () => (dataset ? computeTerritoryState(dataset, mode, filterAthlete, LOCKED_RESOLUTION) : null),
-    [dataset, mode, filterAthlete],
+    () =>
+      dataset
+        ? computeTerritoryState(dataset, mode, filterAthlete, LOCKED_RESOLUTION, filterTeam)
+        : null,
+    [dataset, mode, filterAthlete, filterTeam],
   );
 
   const hasRoutes = (state?.routeCount ?? 0) > 0;
@@ -163,9 +181,11 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
       const path = new Path2D();
       let hasAny = false;
       const filter = params.filterAthlete;
+      const teamFilter = params.filterTeam;
 
       for (const route of params.routes) {
         if (filter !== null && route.name !== filter) continue;
+        if (teamFilter !== null && route.team !== teamFilter) continue;
         const [rMinLon, rMinLat, rMaxLon, rMaxLat] = route.bbox;
         if (rMaxLon < vMinLon || rMinLon > vMaxLon || rMaxLat < vMinLat || rMinLat > vMaxLat) {
           continue;
@@ -546,6 +566,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
       satellite: showSatellite,
       routes: state.fogRoutes,
       filterAthlete,
+      filterTeam,
     };
     map.triggerRepaint();
 
@@ -557,7 +578,7 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
         duration: 0,
       });
     }
-  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete, fogBasemap]);
+  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap]);
 
   // Update Heatmap route palette when switching between Teams and Everyone
   useEffect(() => {
@@ -645,10 +666,25 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
   }
 
   if (error || !dataset || !state) {
-    return <EmptyState message={error ?? "Territory map data is not published yet."} />;
+    return (
+      <EmptyState
+        message={
+          error ??
+          "GPS routes are still being pulled — Territory map will go live once the 2026 backfill is ready."
+        }
+      />
+    );
   }
 
   const { totals, explorers, recentEvents, clusters } = state;
+  const meExplorer = me ? explorers.find((e) => e.name === me) ?? null : null;
+  const hasMyTeam = Boolean(myTeam && explorers.some((e) => e.team === myTeam));
+  const quickScope: "all" | "team" | "me" =
+    filterAthlete && me && filterAthlete === me
+      ? "me"
+      : filterTeam && myTeam && filterTeam === myTeam
+        ? "team"
+        : "all";
   const totalControlled = totals.srikarHexes + totals.raviHexes + totals.contestedHexes || 1;
   const sPct = (totals.srikarHexes / totalControlled) * 100;
   const cPct = (totals.contestedHexes / totalControlled) * 100;
@@ -679,6 +715,9 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
             Territory
           </h1>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
+          <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
+            GPS routes are still being backfilled — not all 2026 activities are mapped yet.
+          </p>
         </div>
 
         <SegmentedControl
@@ -856,7 +895,35 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                 ]}
               />
             )}
-            {filterAthlete && (
+            {(meExplorer || hasMyTeam) && (
+              <SegmentedControl
+                value={quickScope}
+                onChange={(v) => {
+                  if (v === "all") {
+                    setFilterAthlete(null);
+                    setFilterTeam(null);
+                  } else if (v === "team" && myTeam) {
+                    setFilterAthlete(null);
+                    setFilterTeam(myTeam);
+                  } else if (v === "me" && meExplorer) {
+                    setFilterTeam(null);
+                    setFilterAthlete(meExplorer.name);
+                    flyToPoint(meExplorer.centroid, 12.1);
+                  }
+                }}
+                options={[
+                  { value: "all", label: "All" },
+                  ...(hasMyTeam ? [{ value: "team" as const, label: "My team" }] : []),
+                  ...(meExplorer ? [{ value: "me" as const, label: "Me" }] : []),
+                ]}
+              />
+            )}
+            {meExplorer && (
+              <span className="font-mono-num hidden rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--text-muted)] md:inline-block">
+                You: {meExplorer.uniqueHexes} {hexWord(meExplorer.uniqueHexes)} · {meExplorer.activitiesCount} routes
+              </span>
+            )}
+            {filterAthlete && filterAthlete !== me && (
               <button
                 type="button"
                 onClick={() => setFilterAthlete(null)}
@@ -1016,7 +1083,9 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
                     onClick={() => {
                       if (active) {
                         setFilterAthlete(null);
+                        setFilterTeam(null);
                       } else {
+                        setFilterTeam(null);
                         setFilterAthlete(exp.name);
                         flyToPoint(exp.centroid, 12.1);
                       }
@@ -1082,7 +1151,11 @@ export function TerritoryView({ isDark, onOpenAthlete }: TerritoryViewProps) {
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--text)]">Recent Activities</h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
-              {filterAthlete ? `${filterAthlete} · click to zoom` : "Click to zoom"}
+              {filterAthlete
+                ? `${filterAthlete} · click to zoom`
+                : filterTeam
+                  ? `Team ${filterTeam} · click to zoom`
+                  : "Click to zoom"}
             </span>
           </div>
 

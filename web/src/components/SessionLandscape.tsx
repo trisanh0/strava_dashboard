@@ -7,6 +7,7 @@ import { formatDateDisplay, formatDuration, formatEffort } from "../lib/metrics"
 interface SessionLandscapeProps {
   yearActivities: Activity[];
   isDark: boolean;
+  me?: string | null;
   onOpenAthlete: (athlete: string) => void;
 }
 
@@ -27,13 +28,21 @@ const MULTIPLIER_LINES = [
 export const SessionLandscape = memo(function SessionLandscape({
   yearActivities,
   isDark,
+  me = null,
   onOpenAthlete,
 }: SessionLandscapeProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(520);
   const [axisMode, setAxisMode] = useState<AxisMode>("distance");
   const [sportFilter, setSportFilter] = useState<string>("All");
+  const [onlyMe, setOnlyMe] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!me && onlyMe) {
+      setOnlyMe(false);
+    }
+  }, [me, onlyMe]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -62,12 +71,13 @@ export const SessionLandscape = memo(function SessionLandscape({
   const filtered = useMemo(() => {
     return yearActivities.filter((a) => {
       if (a.effort <= 0) return false;
+      if (onlyMe && me && a.name !== me) return false;
       if (sportFilter !== "All" && a.type !== sportFilter) return false;
       if (axisMode === "distance" && a.distanceKm <= 0) return false;
       if (axisMode === "duration" && a.timeMin <= 0) return false;
       return true;
     });
-  }, [yearActivities, sportFilter, axisMode]);
+  }, [yearActivities, sportFilter, axisMode, onlyMe, me]);
 
   const stats = useMemo(() => {
     if (filtered.length === 0) {
@@ -133,14 +143,26 @@ export const SessionLandscape = memo(function SessionLandscape({
               Click a point to view profile.
             </p>
           </div>
-          <SegmentedControl
-            value={axisMode}
-            onChange={setAxisMode}
-            options={[
-              { value: "distance", label: "Distance" },
-              { value: "duration", label: "Duration" },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {me && (
+              <SegmentedControl
+                value={onlyMe ? "me" : "all"}
+                onChange={(v) => setOnlyMe(v === "me")}
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "me", label: "Me" },
+                ]}
+              />
+            )}
+            <SegmentedControl
+              value={axisMode}
+              onChange={setAxisMode}
+              options={[
+                { value: "distance", label: "Distance" },
+                { value: "duration", label: "Duration" },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
@@ -269,16 +291,18 @@ export const SessionLandscape = memo(function SessionLandscape({
             const r = Math.max(2.4, Math.min(5.5, 2.2 + Math.sqrt(Math.max(0, a.effort)) * 0.45));
             const color = a.team === "Srikar" ? srikarColor : raviColor;
             const isHovered = hoveredId === a.id;
+            const isMe = Boolean(me && a.name === me && !onlyMe);
             return (
               <circle
                 key={a.id}
                 cx={cx}
                 cy={cy}
-                r={isHovered ? r + 2 : r}
+                r={isHovered ? r + 2 : isMe ? r + 0.6 : r}
                 fill={color}
-                fillOpacity={isHovered ? 0.95 : isDark ? 0.44 : 0.4}
-                stroke={isHovered ? ringColor : "none"}
-                strokeWidth={isHovered ? 1.5 : 0}
+                fillOpacity={isHovered ? 0.95 : isMe ? 0.85 : me && !onlyMe ? (isDark ? 0.25 : 0.22) : isDark ? 0.44 : 0.4}
+                stroke={isHovered ? ringColor : isMe ? ringColor : "none"}
+                strokeOpacity={isHovered ? 1 : 0.45}
+                strokeWidth={isHovered ? 1.5 : isMe ? 0.8 : 0}
                 className="cursor-pointer"
                 onMouseEnter={() => setHoveredId(a.id)}
                 onClick={() => onOpenAthlete(a.name)}

@@ -1,10 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, type TabId, TABS } from "./components/AppShell";
 import { AthleteDrawer } from "./components/AthleteDrawer";
 import { ConfettiCanvas } from "./components/ConfettiCanvas";
+import { IdentityPicker } from "./components/IdentityPicker";
 import { COMPETITION_YEAR } from "./lib/constants";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
+import { computeRosterByTeam } from "./lib/metrics";
+import { HomeView } from "./views/HomeView";
 import { SeasonView } from "./views/SeasonView";
+
+const IDENTITY_STORAGE_KEY = "sleepcomp-athlete";
+const GUEST_IDENTITY = "__guest__";
 
 const ReplayView = lazy(() =>
   import("./views/ReplayView").then((m) => ({ default: m.ReplayView })),
@@ -58,6 +64,24 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drawerAthlete, setDrawerAthlete] = useState<string | null>(null);
+  const [storedIdentity, setStoredIdentity] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(IDENTITY_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const initialHashRef = useRef<{ wasEmpty: boolean; hasExplicitTarget: boolean } | null>(null);
+  if (initialHashRef.current === null) {
+    const raw = window.location.hash.replace(/^#/, "");
+    const first = decodeURIComponent(raw.split("/")[0] ?? "");
+    const hasExplicitTarget =
+      Boolean(first) && first !== "season" && first !== "home";
+    initialHashRef.current = { wasEmpty: !raw, hasExplicitTarget };
+  }
+  const initialLandingResolvedRef = useRef(false);
 
   const [isDark, setIsDark] = useState(() => {
     const saved = window.localStorage.getItem("sleepcomp-theme");
@@ -168,6 +192,94 @@ export function App() {
     [activities],
   );
 
+  const rosterByTeam = useMemo(
+    () => computeRosterByTeam(yearActivities),
+    [yearActivities],
+  );
+
+  const validMemberMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const group of rosterByTeam) {
+      for (const member of group.members) {
+        m.set(member.name, group.team);
+      }
+    }
+    return m;
+  }, [rosterByTeam]);
+
+  const me =
+    storedIdentity && storedIdentity !== GUEST_IDENTITY && validMemberMap.has(storedIdentity)
+      ? storedIdentity
+      : null;
+  const myTeam = me ? validMemberMap.get(me) ?? null : null;
+
+  // Resolve initial landing tab once activities load
+  useEffect(() => {
+    if (loading || error || initialLandingResolvedRef.current) return;
+    initialLandingResolvedRef.current = true;
+    if (initialHashRef.current?.wasEmpty && me) {
+      setRoute((r) => ({ ...r, tab: "home" }));
+    }
+  }, [loading, error, me]);
+
+  // Guard against landing on #home when no valid athlete is selected
+  useEffect(() => {
+    if (loading || error) return;
+    if (route.tab === "home" && !me) {
+      setRoute((r) => ({ ...r, tab: "season" }));
+    }
+  }, [loading, error, route.tab, me]);
+
+  const showSplash =
+    !loading &&
+    !error &&
+    yearActivities.length > 0 &&
+    storedIdentity === null &&
+    !initialHashRef.current?.hasExplicitTarget;
+
+  const handleSelectAthlete = useCallback(
+    (name: string) => {
+      try {
+        window.localStorage.setItem(IDENTITY_STORAGE_KEY, name);
+      } catch {
+        // Ignore storage errors
+      }
+      const fromSplash = showSplash;
+      setStoredIdentity(name);
+      setPickerOpen(false);
+      setRoute((r) => ({
+        ...r,
+        tab: fromSplash || r.tab === "season" ? "home" : r.tab,
+        replayAthlete: "",
+        matchup1: "",
+        matchup2: "",
+      }));
+      if (fromSplash) {
+        window.scrollTo({ top: 0 });
+      }
+    },
+    [showSplash],
+  );
+
+  const handleSelectGuest = useCallback(() => {
+    try {
+      window.localStorage.setItem(IDENTITY_STORAGE_KEY, GUEST_IDENTITY);
+    } catch {
+      // Ignore storage errors
+    }
+    setStoredIdentity(GUEST_IDENTITY);
+    setPickerOpen(false);
+    setRoute((r) => ({
+      ...r,
+      tab: r.tab === "home" ? "season" : r.tab,
+    }));
+  }, []);
+
+  const handleNavigateTab = useCallback((tab: TabId) => {
+    setRoute((r) => ({ ...r, tab }));
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const handleOpenMatchup = (a1: string, a2: string) => {
     setRoute((r) => ({ ...r, tab: "matchups", matchup1: a1, matchup2: a2 }));
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -207,10 +319,10 @@ export function App() {
 
       <AppShell
         activeTab={route.tab}
-        onSelectTab={(tab) => {
-          setRoute((r) => ({ ...r, tab }));
-          window.scrollTo({ top: 0 });
-        }}
+        onSelectTab={handleNavigateTab}
+        me={me}
+        myTeam={myTeam}
+        onOpenIdentityPicker={() => setPickerOpen(true)}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
         confettiEnabled={confettiEnabled}
@@ -219,12 +331,27 @@ export function App() {
         refreshing={refreshing}
         dataSource={dataSource}
       >
+        <div key={route.tab} className="animate-fade-up">
+        {route.tab === "home" && me && (
+          <HomeView
+            me={me}
+            yearActivities={yearActivities}
+            year={COMPETITION_YEAR}
+            todayStr={todayStr}
+            isDark={isDark}
+            onOpenAthlete={setDrawerAthlete}
+            onOpenCard={handleOpenCard}
+            onNavigateTab={handleNavigateTab}
+          />
+        )}
+
         {route.tab === "season" && (
           <SeasonView
             yearActivities={yearActivities}
             year={COMPETITION_YEAR}
             todayStr={todayStr}
             isDark={isDark}
+            me={me}
             onOpenAthlete={setDrawerAthlete}
             onOpenMatchup={handleOpenMatchup}
           />
@@ -236,6 +363,7 @@ export function App() {
               yearActivities={yearActivities}
               year={COMPETITION_YEAR}
               isDark={isDark}
+              me={me}
               subview={route.replaySub}
               selectedAthlete={route.replayAthlete}
               onSubviewChange={(replaySub) => setRoute((r) => ({ ...r, replaySub }))}
@@ -249,6 +377,7 @@ export function App() {
               yearActivities={yearActivities}
               athlete1={route.matchup1}
               athlete2={route.matchup2}
+              me={me}
               onChangeAthletes={(matchup1, matchup2) => setRoute((r) => ({ ...r, matchup1, matchup2 }))}
               onOpenAthlete={setDrawerAthlete}
               isDark={isDark}
@@ -256,18 +385,37 @@ export function App() {
           )}
 
           {route.tab === "territory" && (
-            <TerritoryView isDark={isDark} onOpenAthlete={setDrawerAthlete} />
+            <TerritoryView
+              isDark={isDark}
+              me={me}
+              myTeam={myTeam}
+              onOpenAthlete={setDrawerAthlete}
+            />
           )}
 
           {route.tab === "log" && (
             <LogView
               yearActivities={yearActivities}
               isDark={isDark}
+              me={me}
               onOpenAthlete={setDrawerAthlete}
             />
           )}
         </Suspense>
+        </div>
       </AppShell>
+
+      {(showSplash || pickerOpen) && (
+        <IdentityPicker
+          mode={showSplash ? "splash" : "switcher"}
+          rosterByTeam={rosterByTeam}
+          currentIdentity={storedIdentity}
+          isDark={isDark}
+          onSelectAthlete={handleSelectAthlete}
+          onSelectGuest={handleSelectGuest}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
 
       <AthleteDrawer
         athlete={drawerAthlete}

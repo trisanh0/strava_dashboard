@@ -12,7 +12,7 @@ interface SeasonSwingChartProps {
   playDayIdx: number;
   mode: "margin" | "totals";
   isDark: boolean;
-  onScrubDay: (dayIdx: number) => void;
+  onScrubDay?: (dayIdx: number) => void;
   onScrubStart?: () => void;
 }
 
@@ -150,6 +150,7 @@ export function SeasonSwingChart({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!onScrubDay) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     draggingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -162,7 +163,7 @@ export function SeasonSwingChart({
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const idx = dayFromClientX(e.clientX);
     setHoverIdx(idx);
-    if (draggingRef.current) {
+    if (draggingRef.current && onScrubDay) {
       onScrubDay(idx);
     }
   };
@@ -203,7 +204,7 @@ export function SeasonSwingChart({
         width={width}
         height={CHART_H}
         viewBox={`0 0 ${width} ${CHART_H}`}
-        className="block cursor-ew-resize touch-none"
+        className={`block touch-none ${onScrubDay ? "cursor-ew-resize" : "cursor-crosshair"}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

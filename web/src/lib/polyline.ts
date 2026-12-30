@@ -1,0 +1,149 @@
+import type { Activity } from "./data";
+
+export interface LightRouteActivity {
+  id: string;
+  name: string;
+  team: string;
+  type: string;
+  title: string;
+  dateStr: string;
+  startTs: number;
+  distanceKm: number;
+  effort: number;
+  bbox?: [number, number, number, number];
+  poly: string;
+}
+
+interface RawRoutesPayload {
+  activities?: Array<{
+    id?: string | number;
+    name?: string;
+    team?: string;
+    type?: string;
+    title?: string;
+    dateStr?: string;
+    startTs?: number;
+    distanceKm?: number;
+    effort?: number;
+    bbox?: [number, number, number, number];
+    poly?: string;
+  }>;
+}
+
+/**
+ * Decode a Google Encoded Polyline (precision 1e5, encoded as lat/lon)
+ * into GeoJSON [lon, lat] coordinate pairs.
+ */
+export function decodePolyline(encoded: string): [number, number][] {
+  const coords: [number, number][] = [];
+  let idx = 0;
+  const len = encoded.length;
+  let lat = 0;
+  let lon = 0;
+
+  while (idx < len) {
+    let result = 0;
+    let shift = 0;
+    let b = 0;
+    do {
+      if (idx >= len) return coords;
+      b = encoded.charCodeAt(idx++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+    result = 0;
+    shift = 0;
+    do {
+      if (idx >= len) return coords;
+      b = encoded.charCodeAt(idx++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lon += result & 1 ? ~(result >> 1) : result >> 1;
+
+    coords.push([lon / 1e5, lat / 1e5]);
+  }
+
+  return coords;
+}
+
+let cachedPromise: Promise<LightRouteActivity[] | null> | null = null;
+
+/**
+ * Load lightweight polyline route previews without pulling h3-js or maplibre-gl.
+ * Silently resolves to null when /routes-2026.json is absent or invalid.
+ */
+export function loadLightRoutes(): Promise<LightRouteActivity[] | null> {
+  if (cachedPromise) return cachedPromise;
+
+  cachedPromise = (async () => {
+    try {
+      const res = await fetch("/routes-2026.json", { cache: "no-store" });
+      if (!res.ok) return null;
+      const ct = res.headers.get("content-type") ?? "";
+      if (!ct.toLowerCase().includes("json")) return null;
+      const payload = (await res.json()) as RawRoutesPayload;
+      const raw = payload.activities;
+      if (!Array.isArray(raw)) return null;
+
+      const out: LightRouteActivity[] = [];
+      for (const a of raw) {
+        if (!a || !a.poly || !a.name || !a.dateStr) continue;
+        out.push({
+          id: String(a.id ?? ""),
+          name: String(a.name),
+          team: String(a.team ?? ""),
+          type: String(a.type ?? "Workout"),
+          title: String(a.title ?? ""),
+          dateStr: String(a.dateStr),
+          startTs: Number(a.startTs) || 0,
+          distanceKm: Number(a.distanceKm) || 0,
+          effort: Number(a.effort) || 0,
+          bbox: a.bbox,
+          poly: a.poly,
+        });
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  })();
+
+  return cachedPromise;
+}
+
+/**
+ * Match a Sheet activity to its corresponding GPS polyline route.
+ */
+export function matchActivityToRoute(
+  act: Activity,
+  routes: LightRouteActivity[],
+): LightRouteActivity | null {
+  if (routes.length === 0) return null;
+  const tol = Math.max(0.35, act.distanceKm * 0.12);
+
+  let best: LightRouteActivity | null = null;
+  let bestTypeMatch = false;
+  let bestDelta = Infinity;
+
+  for (const r of routes) {
+    if (r.name !== act.name || r.dateStr !== act.dateStr) continue;
+    const delta = Math.abs(r.distanceKm - act.distanceKm);
+    if (delta > tol) continue;
+    const typeMatch = r.type === act.type;
+
+    if (
+      !best ||
+      (typeMatch && !bestTypeMatch) ||
+      (typeMatch === bestTypeMatch && delta < bestDelta)
+    ) {
+      best = r;
+      bestTypeMatch = typeMatch;
+      bestDelta = delta;
+    }
+  }
+
+  return best;
+}

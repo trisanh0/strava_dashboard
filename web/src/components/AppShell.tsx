@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { Moon, PartyPopper, RefreshCw, Sun } from "lucide-react";
+import { ChevronDown, Moon, PartyPopper, RefreshCw, Sun, User } from "lucide-react";
+import { getTeamColor } from "../lib/constants";
 
-export type TabId = "season" | "replay" | "matchups" | "territory" | "log";
+export type TabId = "home" | "season" | "replay" | "matchups" | "territory" | "log";
 
 export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
+  { id: "home", label: "Home", shortLabel: "Home" },
   { id: "season", label: "Overview", shortLabel: "Overview" },
   { id: "replay", label: "Year in Review", shortLabel: "Review" },
   { id: "matchups", label: "Head-to-Head", shortLabel: "H2H" },
@@ -14,6 +16,9 @@ export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
 interface AppShellProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  me: string | null;
+  myTeam: string | null;
+  onOpenIdentityPicker: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
   confettiEnabled: boolean;
@@ -27,6 +32,9 @@ interface AppShellProps {
 export function AppShell({
   activeTab,
   onSelectTab,
+  me,
+  myTeam,
+  onOpenIdentityPicker,
   isDark,
   onToggleTheme,
   confettiEnabled,
@@ -38,46 +46,52 @@ export function AppShell({
 }: AppShellProps) {
   const sourceLabel =
     dataSource === "live" ? "Live" : dataSource === "cache" ? "Cached" : "Snapshot";
+  const visibleTabs = me ? TABS : TABS.filter((t) => t.id !== "home");
+  const myTeamColor = myTeam ? getTeamColor(myTeam, isDark) : null;
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]">
-        <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
           <button
             type="button"
-            onClick={() => onSelectTab("season")}
-            className="flex min-w-0 items-center gap-2.5 text-left"
+            onClick={() => onSelectTab(me ? "home" : "season")}
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
           >
-            <svg width="22" height="22" viewBox="0 0 32 32" className="shrink-0" aria-hidden="true">
-              <rect width="32" height="32" rx="7" fill={isDark ? "#151a23" : "#0d1117"} />
+            <svg width="18" height="18" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
               <path
-                d="M7 22l5-7 4 4 9-11"
-                fill="none"
+                d="M3.5 14.5L9 5.5"
                 stroke="#f97316"
-                strokeWidth="2.8"
+                strokeWidth="3.2"
                 strokeLinecap="round"
-                strokeLinejoin="round"
               />
-              <circle cx="25" cy="8" r="2.6" fill="#3b82f6" />
+              <path
+                d="M11 14.5L16.5 5.5"
+                stroke="#3b82f6"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
             </svg>
-            <span className="truncate text-sm font-semibold tracking-tight">Sleep Comp</span>
-            <span className="font-mono-num rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+            <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
+              Sleep Comp
+            </span>
+            <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
               2026
             </span>
           </button>
 
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 sm:flex"
+            className="hidden items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 lg:flex"
           >
-            {TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors xl:px-3.5 ${
                     active
                       ? "bg-[var(--surface-subtle)] text-[var(--text)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -89,9 +103,9 @@ export function AppShell({
             })}
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span
-              className="hidden items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)] md:inline-flex"
+              className="hidden items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)] xl:inline-flex"
               title={`Data source: ${sourceLabel}`}
             >
               <span
@@ -105,6 +119,31 @@ export function AppShell({
               />
               {sourceLabel}
             </span>
+
+            <button
+              type="button"
+              onClick={onOpenIdentityPicker}
+              title={me ? `Signed in as ${me} — click to switch profile` : "Browsing as Guest — click to choose profile"}
+              aria-label={me ? `Switch profile (current: ${me})` : "Choose profile (current: Guest)"}
+              className="inline-flex h-8 max-w-[116px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] sm:max-w-[144px] sm:px-2.5"
+            >
+              {me && myTeamColor ? (
+                <>
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: myTeamColor }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{me}</span>
+                </>
+              ) : (
+                <>
+                  <User className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  <span className="truncate text-[var(--text-muted)]">Guest</span>
+                </>
+              )}
+              <ChevronDown className="hidden h-3 w-3 shrink-0 text-[var(--text-subtle)] sm:block" />
+            </button>
             <button
               type="button"
               onClick={onToggleConfetti}
@@ -141,22 +180,23 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Mobile navigation strip */}
-        <div className="grid grid-cols-5 border-t border-[var(--border)] sm:hidden">
-          {TABS.map((tab) => {
+        {/* Mobile & mid-width navigation strip */}
+        <div className={`grid border-t border-[var(--border)] lg:hidden ${me ? "grid-cols-6" : "grid-cols-5"}`}>
+          {visibleTabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`py-2 text-center text-[11px] font-medium transition-colors ${
+                className={`truncate whitespace-nowrap px-1 py-2 text-center text-[10.5px] font-medium transition-colors sm:text-xs ${
                   active
                     ? "border-b-2 border-[var(--text)] text-[var(--text)]"
-                    : "border-b-2 border-transparent text-[var(--text-muted)]"
+                    : "border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
                 }`}
               >
-                {tab.shortLabel}
+                <span className="sm:hidden">{tab.shortLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
               </button>
             );
           })}

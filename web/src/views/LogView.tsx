@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
 import { MONTH_SHORT, getTeamColor } from "../lib/constants";
@@ -8,20 +8,28 @@ import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../
 interface LogViewProps {
   yearActivities: Activity[];
   isDark: boolean;
+  me?: string | null;
   onOpenAthlete: (athlete: string) => void;
 }
 
 type SortKey = "dateStr" | "distanceKm" | "timeMin" | "pace" | "elevationM" | "effort";
 const PAGE_SIZE = 25;
 
-export function LogView({ yearActivities, isDark, onOpenAthlete }: LogViewProps) {
+export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: LogViewProps) {
   const [query, setQuery] = useState("");
-  const [teamFilter, setTeamFilter] = useState<"All" | "Srikar" | "Ravi">("All");
+  const [scopeFilter, setScopeFilter] = useState<"All" | "Me" | "Srikar" | "Ravi">("All");
   const [sportFilter, setSportFilter] = useState("All");
   const [monthFilter, setMonthFilter] = useState("All");
   const [sortKey, setSortKey] = useState<SortKey>("dateStr");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    if (!me && scopeFilter === "Me") {
+      setScopeFilter("All");
+      setPage(0);
+    }
+  }, [me, scopeFilter]);
 
   const sportOptions = useMemo(
     () => Array.from(new Set(yearActivities.map((a) => a.type))).sort(),
@@ -35,7 +43,11 @@ export function LogView({ yearActivities, isDark, onOpenAthlete }: LogViewProps)
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return yearActivities.filter((a) => {
-      if (teamFilter !== "All" && a.team !== teamFilter) return false;
+      if (scopeFilter === "Me") {
+        if (!me || a.name !== me) return false;
+      } else if (scopeFilter !== "All" && a.team !== scopeFilter) {
+        return false;
+      }
       if (sportFilter !== "All" && a.type !== sportFilter) return false;
       if (monthFilter !== "All" && String(a.monthNum) !== monthFilter) return false;
       if (
@@ -49,7 +61,7 @@ export function LogView({ yearActivities, isDark, onOpenAthlete }: LogViewProps)
       }
       return true;
     });
-  }, [yearActivities, query, teamFilter, sportFilter, monthFilter]);
+  }, [yearActivities, query, scopeFilter, me, sportFilter, monthFilter]);
 
   const totals = useMemo(() => {
     let effort = 0;
@@ -123,13 +135,14 @@ export function LogView({ yearActivities, isDark, onOpenAthlete }: LogViewProps)
           </div>
 
           <SegmentedControl
-            value={teamFilter}
+            value={scopeFilter}
             onChange={(t) => {
-              setTeamFilter(t);
+              setScopeFilter(t);
               setPage(0);
             }}
             options={[
               { value: "All", label: "All" },
+              ...(me ? [{ value: "Me" as const, label: "Me" }] : []),
               { value: "Srikar", label: "Srikar" },
               { value: "Ravi", label: "Ravi" },
             ]}

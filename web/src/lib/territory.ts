@@ -1,4 +1,7 @@
 import { cellArea, cellToBoundary, cellToLatLng, cellsToMultiPolygon, latLngToCell } from "h3-js";
+import { decodePolyline } from "./polyline";
+
+export { decodePolyline };
 
 export type TerritoryResolution = 8 | 9 | 10;
 export type TerritoryMode = "turf_visits" | "turf_koth" | "heatmap" | "fog";
@@ -107,6 +110,7 @@ export interface TerritoryRouteProperties {
 
 export interface TerritoryFogRoute {
   name: string;
+  team: string;
   bbox: [number, number, number, number];
   coords: [number, number][];
 }
@@ -128,45 +132,6 @@ export interface TerritoryState {
 }
 
 const METERS_PER_DEG_LAT = 111320.0;
-
-/**
- * Decode a Google Encoded Polyline (precision 1e5, encoded as lat/lon)
- * into GeoJSON [lon, lat] coordinate pairs.
- */
-export function decodePolyline(encoded: string): [number, number][] {
-  const coords: [number, number][] = [];
-  let idx = 0;
-  const len = encoded.length;
-  let lat = 0;
-  let lon = 0;
-
-  while (idx < len) {
-    let result = 0;
-    let shift = 0;
-    let b = 0;
-    do {
-      if (idx >= len) return coords;
-      b = encoded.charCodeAt(idx++) - 63;
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    lat += result & 1 ? ~(result >> 1) : result >> 1;
-
-    result = 0;
-    shift = 0;
-    do {
-      if (idx >= len) return coords;
-      b = encoded.charCodeAt(idx++) - 63;
-      result |= (b & 0x1f) << shift;
-      shift += 5;
-    } while (b >= 0x20);
-    lon += result & 1 ? ~(result >> 1) : result >> 1;
-
-    coords.push([lon / 1e5, lat / 1e5]);
-  }
-
-  return coords;
-}
 
 /**
  * Convert GeoJSON [lon, lat] polyline coordinates into deduplicated H3 cells.
@@ -480,6 +445,7 @@ interface CellAccumulator {
   lastVisit: { name: string; team: string; dateStr: string; type: string };
   visitorCounts: Map<string, { name: string; team: string; count: number }>;
   athleteSet: Set<string>;
+  teamSet: Set<string>;
 }
 
 export function computeTerritoryState(
@@ -487,8 +453,13 @@ export function computeTerritoryState(
   mode: TerritoryMode,
   filterAthlete: string | null,
   res: TerritoryResolution = LOCKED_RESOLUTION,
+  filterTeam: string | null = null,
 ): TerritoryState {
   const resKey = String(res);
+  const hasFilter = filterAthlete !== null || filterTeam !== null;
+  const matchesFilter = (name: string, team: string) =>
+    (filterAthlete === null || name === filterAthlete) &&
+    (filterTeam === null || team === filterTeam);
   const chronological = [...dataset.activities].sort(
     (a, b) =>
       (a.startTs ?? 0) - (b.startTs ?? 0) ||
@@ -521,9 +492,11 @@ export function computeTerritoryState(
       totalRouteDistanceKm += act.distanceKm;
       fogRoutes.push({
         name: act.name,
+        team: act.team,
         bbox: act.bbox ?? computeCoordsBbox(act.coords),
         coords: act.coords,
       });
+      const inFilter = matchesFilter(act.name, act.team);
       routeFeatures.push({
         type: "Feature",
         properties: {
@@ -534,8 +507,8 @@ export function computeTerritoryState(
           dateStr: act.dateStr,
           title: act.title ?? "",
           distanceKm: act.distanceKm,
-          isFilteredOut: filterAthlete !== null && act.name !== filterAthlete,
-          isFocused: filterAthlete !== null && act.name === filterAthlete,
+          isFilteredOut: hasFilter && !inFilter,
+          isFocused: hasFilter && inFilter,
         },
         geometry: {
           type: "LineString",
@@ -587,6 +560,7 @@ export function computeTerritoryState(
           lastVisit: { name: act.name, team: act.team, dateStr: act.dateStr, type: act.type },
           visitorCounts: new Map(),
           athleteSet: new Set(),
+          teamSet: new Set(),
         };
         cellMap.set(h3, acc);
         newHexes += 1;
@@ -605,6 +579,7 @@ export function computeTerritoryState(
       acc.totalVisits += 1;
       acc.lastVisit = { name: act.name, team: act.team, dateStr: act.dateStr, type: act.type };
       acc.athleteSet.add(act.name);
+      acc.teamSet.add(act.team);
 
       const vc = acc.visitorCounts.get(act.name);
       if (vc) vc.count += 1;
@@ -688,7 +663,9 @@ export function computeTerritoryState(
       acc.totalVisits >= 5 ? 3 : acc.totalVisits >= 3 ? 2 : acc.totalVisits >= 2 ? 1 : 0;
 
     const ring = cellToBoundary(acc.h3, true).map(([lon, lat]) => [lon, lat] as [number, number]);
-    const isFilteredOut = filterAthlete !== null && !acc.athleteSet.has(filterAthlete);
+    const isFilteredOut =
+      (filterAthlete !== null && !acc.athleteSet.has(filterAthlete)) ||
+      (filterTeam !== null && !acc.teamSet.has(filterTeam));
 
     features.push({
       type: "Feature",
@@ -804,8 +781,8 @@ export function computeTerritoryState(
     );
 
   const recentDesc = [...eventsAsc].reverse();
-  const recentEvents = filterAthlete
-    ? recentDesc.filter((ev) => ev.name === filterAthlete).slice(0, 20)
+  const recentEvents = hasFilter
+    ? recentDesc.filter((ev) => matchesFilter(ev.name, ev.team)).slice(0, 20)
     : recentDesc.slice(0, 20);
 
   return {

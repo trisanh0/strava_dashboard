@@ -1632,3 +1632,267 @@ export function computeMatchupLeadStats(
   return { peakA1Lead, peakA2Lead, leadChanges };
 }
 
+export interface RosterMember {
+  name: string;
+  team: string;
+  rank: number;
+  effort: number;
+  sessions: number;
+}
+
+export function computeRosterByTeam(
+  yearActs: Activity[],
+): Array<{ team: string; members: RosterMember[] }> {
+  const standings = computeStandings(yearActs);
+  const groups = new Map<string, RosterMember[]>();
+
+  for (const s of standings) {
+    const list = groups.get(s.team) ?? [];
+    list.push({
+      name: s.name,
+      team: s.team,
+      rank: s.rank,
+      effort: s.effort,
+      sessions: s.sessions,
+    });
+    groups.set(s.team, list);
+  }
+
+  const teamOrder = (team: string) => {
+    if (team === "Srikar") return 0;
+    if (team === "Ravi") return 1;
+    return 2;
+  };
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => teamOrder(a) - teamOrder(b) || a.localeCompare(b))
+    .map(([team, members]) => ({
+      team,
+      members: members.sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+}
+
+export function findNearestOppositeTeamRival(
+  yearActs: Activity[],
+  athlete: string,
+): string | null {
+  const standings = computeStandings(yearActs);
+  if (standings.length < 2) return null;
+  const meRow = standings.find((s) => s.name === athlete);
+  if (!meRow) return null;
+
+  const opposite = standings.filter((s) => s.name !== athlete && s.team !== meRow.team);
+  const pool = opposite.length > 0 ? opposite : standings.filter((s) => s.name !== athlete);
+  if (pool.length === 0) return null;
+
+  let best = pool[0];
+  let bestGap = Math.abs(pool[0].effort - meRow.effort);
+  for (let i = 1; i < pool.length; i++) {
+    const gap = Math.abs(pool[i].effort - meRow.effort);
+    if (gap < bestGap) {
+      best = pool[i];
+      bestGap = gap;
+    }
+  }
+  return best.name;
+}
+
+export interface HomeWindowStats {
+  effort: number;
+  distanceKm: number;
+  sessions: number;
+  timeMin: number;
+  prevEffort: number;
+  effortDeltaPct: number | null;
+}
+
+export interface HomeWeeklyPoint {
+  weekStart: string;
+  label: string;
+  effort: number;
+}
+
+export interface HomePersonalSummary {
+  standing: AthleteStanding;
+  totalAthletes: number;
+  teamSharePct: number;
+  streaks: StreakInfo;
+  lastActiveDateStr: string;
+  teamScoreboard: {
+    srikarEffort: number;
+    raviEffort: number;
+    leadTeam: "Srikar" | "Ravi";
+    leadDiff: number;
+    myTeamEffort: number;
+    oppTeamEffort: number;
+    oppTeamName: string;
+    latestMonthLabel: string;
+    latestMonthSrikar: number;
+    latestMonthRavi: number;
+  };
+  window7d: HomeWindowStats;
+  window30d: HomeWindowStats;
+  weeklyTrend: HomeWeeklyPoint[];
+  avgWeeklyEffort: number;
+  neighbourhood: AthleteStanding[];
+  ahead: { name: string; rank: number; gap: number } | null;
+  leadOverSecond: { name: string; gap: number } | null;
+  recentActivities: Activity[];
+}
+
+export function computeHomePersonalSummary(
+  yearActs: Activity[],
+  athlete: string,
+  todayStr: string,
+): HomePersonalSummary | null {
+  const standings = computeStandings(yearActs);
+  const standing = standings.find((s) => s.name === athlete);
+  if (!standing) return null;
+
+  const myActs = yearActs.filter((a) => a.name === athlete);
+  if (myActs.length === 0) return null;
+
+  const teamTotal = standings
+    .filter((s) => s.team === standing.team)
+    .reduce((sum, s) => sum + s.effort, 0);
+
+  const mySorted = [...myActs].sort(
+    (a, b) => b.dateStr.localeCompare(a.dateStr) || b.effort - a.effort,
+  );
+  const lastActiveDateStr = mySorted[0].dateStr;
+  const streaks = computeStreaks(
+    myActs.map((a) => a.dateStr),
+    todayStr,
+  );
+
+  // Team scoreboard (season + latest active month)
+  let srikarEffort = 0;
+  let raviEffort = 0;
+  let latestMonthNum = 0;
+  const monthTeamMap = new Map<number, { srikar: number; ravi: number }>();
+
+  for (const a of yearActs) {
+    if (a.team === "Srikar") srikarEffort += a.effort;
+    else if (a.team === "Ravi") raviEffort += a.effort;
+    if (a.monthNum > latestMonthNum) latestMonthNum = a.monthNum;
+    const entry = monthTeamMap.get(a.monthNum) ?? { srikar: 0, ravi: 0 };
+    if (a.team === "Srikar") entry.srikar += a.effort;
+    else if (a.team === "Ravi") entry.ravi += a.effort;
+    monthTeamMap.set(a.monthNum, entry);
+  }
+
+  const leadTeam: "Srikar" | "Ravi" = srikarEffort >= raviEffort ? "Srikar" : "Ravi";
+  const leadDiff = Math.abs(srikarEffort - raviEffort);
+  const isSrikar = standing.team === "Srikar";
+  const oppTeamName = isSrikar ? "Ravi" : "Srikar";
+  const myTeamEffort = isSrikar ? srikarEffort : standing.team === "Ravi" ? raviEffort : 0;
+  const oppTeamEffort = isSrikar ? raviEffort : standing.team === "Ravi" ? srikarEffort : 0;
+  const latestMonthData = monthTeamMap.get(latestMonthNum) ?? { srikar: 0, ravi: 0 };
+
+  const endRef = todayStr < COMPETITION_END ? todayStr : COMPETITION_END;
+
+  const computeWindow = (days: number): HomeWindowStats => {
+    const start = addDays(endRef, -(days - 1));
+    const prevEnd = addDays(start, -1);
+    const prevStart = addDays(prevEnd, -(days - 1));
+
+    let effort = 0;
+    let distanceKm = 0;
+    let sessions = 0;
+    let timeMin = 0;
+    let prevEffort = 0;
+
+    for (const a of myActs) {
+      if (a.dateStr >= start && a.dateStr <= endRef) {
+        effort += a.effort;
+        distanceKm += a.distanceKm;
+        sessions += 1;
+        timeMin += a.timeMin;
+      } else if (a.dateStr >= prevStart && a.dateStr <= prevEnd) {
+        prevEffort += a.effort;
+      }
+    }
+
+    const effortDeltaPct = prevEffort > 0 ? ((effort - prevEffort) / prevEffort) * 100 : null;
+    return { effort, distanceKm, sessions, timeMin, prevEffort, effortDeltaPct };
+  };
+
+  const window7d = computeWindow(7);
+  const window30d = computeWindow(30);
+
+  // Last 12 ISO weeks ending on getMondayKey(endRef)
+  const latestMonday = getMondayKey(endRef);
+  const weeklyBuckets = new Map<string, number>();
+  for (const a of myActs) {
+    const mk = getMondayKey(a.dateStr);
+    weeklyBuckets.set(mk, (weeklyBuckets.get(mk) ?? 0) + a.effort);
+  }
+
+  const weeklyTrend: HomeWeeklyPoint[] = [];
+  for (let i = 11; i >= 0; i--) {
+    const ws = addDays(latestMonday, -i * 7);
+    const [, m, d] = ws.split("-").map(Number);
+    weeklyTrend.push({
+      weekStart: ws,
+      label: `${formatMonthShort(m)} ${d}`,
+      effort: Number((weeklyBuckets.get(ws) ?? 0).toFixed(1)),
+    });
+  }
+  const avgWeeklyEffort =
+    weeklyTrend.reduce((sum, w) => sum + w.effort, 0) / Math.max(1, weeklyTrend.length);
+
+  // 5-row ladder neighbourhood centered on athlete
+  const myIdx = standings.findIndex((s) => s.name === athlete);
+  const winSize = Math.min(5, standings.length);
+  let sliceStart = Math.max(0, myIdx - Math.floor(winSize / 2));
+  if (sliceStart + winSize > standings.length) {
+    sliceStart = Math.max(0, standings.length - winSize);
+  }
+  const neighbourhood = standings.slice(sliceStart, sliceStart + winSize);
+
+  const ahead =
+    myIdx > 0
+      ? {
+          name: standings[myIdx - 1].name,
+          rank: standings[myIdx - 1].rank,
+          gap: standings[myIdx - 1].effort - standing.effort,
+        }
+      : null;
+
+  const leadOverSecond =
+    myIdx === 0 && standings.length > 1
+      ? {
+          name: standings[1].name,
+          gap: standing.effort - standings[1].effort,
+        }
+      : null;
+
+  return {
+    standing,
+    totalAthletes: standings.length,
+    teamSharePct: teamTotal > 0 ? (standing.effort / teamTotal) * 100 : 0,
+    streaks,
+    lastActiveDateStr,
+    teamScoreboard: {
+      srikarEffort,
+      raviEffort,
+      leadTeam,
+      leadDiff,
+      myTeamEffort,
+      oppTeamEffort,
+      oppTeamName,
+      latestMonthLabel: latestMonthNum > 0 ? formatMonthShort(latestMonthNum) : "",
+      latestMonthSrikar: latestMonthData.srikar,
+      latestMonthRavi: latestMonthData.ravi,
+    },
+    window7d,
+    window30d,
+    weeklyTrend,
+    avgWeeklyEffort,
+    neighbourhood,
+    ahead,
+    leadOverSecond,
+    recentActivities: mySorted.slice(0, 2),
+  };
+}
+

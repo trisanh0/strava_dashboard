@@ -11,6 +11,7 @@ import {
   computeMatchupLeadStats,
   computeSeasonRecords,
   computeStandings,
+  findNearestOppositeTeamRival,
   formatDateDisplay,
   formatDuration,
   formatEffort,
@@ -22,6 +23,7 @@ interface MatchupsViewProps {
   yearActivities: Activity[];
   athlete1: string;
   athlete2: string;
+  me?: string | null;
   onChangeAthletes: (a1: string, a2: string) => void;
   onOpenAthlete: (athlete: string) => void;
   isDark: boolean;
@@ -41,6 +43,7 @@ export function MatchupsView({
   yearActivities,
   athlete1,
   athlete2,
+  me = null,
   onChangeAthletes,
   onOpenAthlete,
   isDark,
@@ -51,16 +54,21 @@ export function MatchupsView({
   const standings = useMemo(() => computeStandings(yearActivities), [yearActivities]);
   const records = useMemo(() => computeSeasonRecords(yearActivities), [yearActivities]);
 
-  const a1 = useMemo(
-    () => (athlete1 && standings.some((s) => s.name === athlete1) ? athlete1 : standings[0]?.name ?? ""),
-    [athlete1, standings],
-  );
+  const a1 = useMemo(() => {
+    if (athlete1 && standings.some((s) => s.name === athlete1)) return athlete1;
+    if (me && standings.some((s) => s.name === me)) return me;
+    return standings[0]?.name ?? "";
+  }, [athlete1, me, standings]);
   const a2 = useMemo(() => {
     if (athlete2 && athlete2 !== a1 && standings.some((s) => s.name === athlete2)) {
       return athlete2;
     }
+    if (!athlete1 && !athlete2 && me && a1 === me) {
+      const opp = findNearestOppositeTeamRival(yearActivities, me);
+      if (opp && opp !== a1) return opp;
+    }
     return standings.find((s) => s.name !== a1)?.name ?? a1;
-  }, [athlete2, a1, standings]);
+  }, [athlete1, athlete2, me, a1, standings, yearActivities]);
 
   const row1 = standings.find((s) => s.name === a1);
   const row2 = standings.find((s) => s.name === a2);
@@ -69,30 +77,59 @@ export function MatchupsView({
 
   const presets = useMemo(() => {
     const list: Array<{ label: string; a1: string; a2: string; sub: string }> = [];
+    const seen = new Set<string>();
+    const addPreset = (label: string, p1: string, p2: string, sub: string) => {
+      const key = [p1, p2].sort().join("|");
+      if (p1 === p2 || seen.has(key)) return;
+      seen.add(key);
+      list.push({ label, a1: p1, a2: p2, sub });
+    };
+
+    if (me) {
+      const myIdx = standings.findIndex((s) => s.name === me);
+      if (myIdx > 0) {
+        const ahead = standings[myIdx - 1];
+        addPreset(
+          `You vs ${ahead.name}`,
+          me,
+          ahead.name,
+          `${formatEffort(ahead.effort - standings[myIdx].effort)} behind`,
+        );
+      } else if (myIdx === 0 && standings.length > 1) {
+        const second = standings[1];
+        addPreset(
+          `You vs ${second.name}`,
+          me,
+          second.name,
+          `+${formatEffort(standings[0].effort - second.effort)} ahead`,
+        );
+      }
+    }
+
     if (standings.length >= 2) {
-      list.push({
-        label: "Top Two",
-        a1: standings[0].name,
-        a2: standings[1].name,
-        sub: `${standings[0].name} vs ${standings[1].name}`,
-      });
+      addPreset(
+        "Top Two",
+        standings[0].name,
+        standings[1].name,
+        `${standings[0].name} vs ${standings[1].name}`,
+      );
     }
     if (records.closestRivalry) {
-      list.push({
-        label: "Closest",
-        a1: records.closestRivalry.a1.name,
-        a2: records.closestRivalry.a2.name,
-        sub: `${formatEffort(records.closestRivalry.gap)} gap`,
-      });
+      addPreset(
+        "Closest",
+        records.closestRivalry.a1.name,
+        records.closestRivalry.a2.name,
+        `${formatEffort(records.closestRivalry.gap)} gap`,
+      );
     }
     if (standings.some((s) => s.name === "Srikar") && standings.some((s) => s.name === "Ravi")) {
-      list.push({ label: "Captains", a1: "Srikar", a2: "Ravi", sub: "Srikar vs Ravi" });
+      addPreset("Captains", "Srikar", "Ravi", "Srikar vs Ravi");
     }
     if (standings.some((s) => s.name === "Ravi") && standings.some((s) => s.name === "Ben")) {
-      list.push({ label: "3rd vs 4th", a1: "Ravi", a2: "Ben", sub: "Ravi vs Ben" });
+      addPreset("3rd vs 4th", "Ravi", "Ben", "Ravi vs Ben");
     }
     return list;
-  }, [standings, records]);
+  }, [standings, records, me]);
 
   const dateBounds = useMemo(() => {
     if (yearActivities.length === 0) return { start: "2026-01-01", end: "2026-12-31" };

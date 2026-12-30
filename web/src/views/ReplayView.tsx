@@ -26,6 +26,7 @@ interface ReplayViewProps {
   yearActivities: Activity[];
   year: number;
   isDark: boolean;
+  me?: string | null;
   subview: "group" | "personal";
   selectedAthlete: string;
   onSubviewChange: (sub: "group" | "personal") => void;
@@ -37,6 +38,7 @@ export function ReplayView({
   yearActivities,
   year,
   isDark,
+  me = null,
   subview,
   selectedAthlete,
   onSubviewChange,
@@ -101,8 +103,11 @@ export function ReplayView({
     if (selectedAthlete && standings.some((s) => s.name === selectedAthlete)) {
       return selectedAthlete;
     }
+    if (me && standings.some((s) => s.name === me)) {
+      return me;
+    }
     return standings[0]?.name ?? "";
-  }, [selectedAthlete, standings]);
+  }, [selectedAthlete, me, standings]);
 
   const wrapped = useMemo(
     () => (activeAthlete ? computePersonalWrapped(yearActivities, activeAthlete, year) : null),
