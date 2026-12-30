@@ -21,11 +21,13 @@ class DiscordNotifier:
     def __init__(self, webhook_url: str = ""):
         self.webhook_url = webhook_url or DISCORD_WEBHOOK_URL
 
-    def send_activity_notifications(self, activities: List[Dict[str, Any]]) -> None:
-        """Sends rich Discord embeds with randomized phrases and athlete mentions."""
+    def send_activity_notifications(self, activities: List[Dict[str, Any]]) -> tuple[int, int]:
+        """Sends rich Discord embeds with randomized phrases and athlete mentions.
+        Returns (sent_count, failed_count).
+        """
         if not self.webhook_url:
             logger.info("DISCORD_WEBHOOK_URL not set. Skipping Discord notifications.")
-            return
+            return 0, 0
 
         # Filter out short walks (distance <= 1.0 km)
         qualifying = [
@@ -35,15 +37,22 @@ class DiscordNotifier:
 
         if not qualifying:
             logger.info("No qualifying activities for Discord notification.")
-            return
+            return 0, 0
 
         logger.info(f"Sending Discord notifications for {len(qualifying)} qualifying activities...")
 
+        sent = 0
+        failed = 0
         for i, act in enumerate(qualifying):
             if i > 0:
                 time.sleep(2.0)  # Rate limiting delay between messages
 
-            self._send_single_notification(act)
+            if self._send_single_notification(act):
+                sent += 1
+            else:
+                failed += 1
+
+        return sent, failed
 
     def _send_single_notification(self, act: Dict[str, Any]) -> bool:
         first_name = act["first_name"]
@@ -104,3 +113,31 @@ class DiscordNotifier:
                 time.sleep(2.0 * (attempt + 1))
 
         return False
+
+
+def send_failure_alert(alert_webhook_url: str, title: str, details: str, run_url: str = "") -> bool:
+    """Sends a failure alert embed to a dedicated operational Discord webhook.
+    No-ops and returns False if alert_webhook_url is empty.
+    """
+    if not alert_webhook_url:
+        return False
+
+    embed: Dict[str, Any] = {
+        "title": title[:256],
+        "description": details[:4000],
+        "color": 15158332,  # Red
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if run_url:
+        embed["url"] = run_url
+        embed["fields"] = [{"name": "Workflow Run", "value": f"[View logs]({run_url})", "inline": False}]
+
+    try:
+        res = requests.post(alert_webhook_url, json={"embeds": [embed]}, timeout=10)
+        if 200 <= res.status_code < 300:
+            logger.info("Sent scraper failure alert to ALERT_WEBHOOK_URL.")
+            return True
+        logger.error(f"Failed to send failure alert: HTTP {res.status_code} - {res.text}")
+    except Exception as e:
+        logger.error(f"Error sending failure alert: {e}")
+    return False

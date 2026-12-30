@@ -2,9 +2,15 @@ Reference for scraping, Google Sheet syncing, Discord alerts, and team/multiplie
 
 ## Active Pipeline vs. Legacy Files
 
-- **Hourly scrape**: `.github/workflows/strava-scraper.yml` runs `python scraper/main.py --once` using `STRAVA_SESSION_COOKIE`.
-- **Sync & alerts**: `SheetSync` (`scraper/sheet_sync.py`) reads existing IDs from `apps_script/webhook.js` (`doGet?action=get_ids`, falling back to the published CSV), posts new rows via `doPost`, and sends Discord notifications (`scraper/discord_notifier.py`) only for `addedIds` confirmed by the webhook.
+- **Scheduled scrape**: `.github/workflows/strava-scraper.yml` runs `python scraper/main.py --once` every 2 hours (`0 */2 * * *`) using `STRAVA_SESSION_COOKIE`, plus a manual `workflow_dispatch` with a `dry_run` boolean input. GitHub pauses scheduled workflows after 60 days without commits; re-enable it in the Actions tab if paused.
+- **Sync & alerts**: `SheetSync` (`scraper/sheet_sync.py`) reads existing IDs from `apps_script/webhook.js` (`doGet?action=get_ids`, falling back to the published CSV), posts new rows via `doPost`, and posts activity embeds (`DISCORD_WEBHOOK_URL`) only for `addedIds` confirmed by the webhook. Operational errors go only to optional `ALERT_WEBHOOK_URL`.
 - **Apps Script status**: `apps_script/webhook.js` is the active Sheet receiver; `apps_script/main.js` and `apps_script/auth.js` belong to the retired Apps Script OAuth poller.
+
+## Exit Codes & Date Handling
+
+- **Fail-loud exit codes**: `scraper/main.py` exits `0` on success, `1` on fetch/sync errors (including HTTP `403` CloudFront blocks or webhook `success: false`), and `2` on auth/config errors (missing/expired `STRAVA_SESSION_COOKIE`, missing `SHEET_WEBHOOK_URL` in `GITHUB_ACTIONS`, or `Unauthorized` webhook secret).
+- **Step summary**: When `GITHUB_STEP_SUMMARY` is set, runs write a Markdown summary with counts, error details, and any new (or dry-run) rows.
+- **Timezone**: `scraper/strava.py` converts timezone-aware ISO dates and relative timestamps to `Pacific/Auckland` (`tzdata` is listed in `scraper/requirements.txt`) so NZ morning runs stay on the correct calendar day.
 
 ## Config Sync & Manual Deployment
 
@@ -14,4 +20,4 @@ Reference for scraping, Google Sheet syncing, Discord alerts, and team/multiplie
 ## Deduplication & Local Runs
 
 - **Activity ID format**: Deduplication matches Column A (`ID`) in the `Data` sheet by exact string equality on `unique_id` (`{athlete_key}_{dist_meters}_{duration_sec}_{title}` with spaces replaced by `_`). Preserve this formula so existing activities are skipped cleanly.
-- **Dry local runs**: Running `python scraper/main.py --once` locally without `SHEET_WEBHOOK_URL` writes discovered rows to gitignored `new_activities.csv` without mutating the sheet or posting to Discord.
+- **Dry & local runs**: Pass `--dry-run` to scrape and deduplicate without writing to Google Sheets, Discord, or `new_activities.csv`. Running locally without `--dry-run` and without `SHEET_WEBHOOK_URL` writes discovered rows to gitignored `new_activities.csv`.

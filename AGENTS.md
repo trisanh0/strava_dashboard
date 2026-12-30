@@ -1,4 +1,4 @@
-Hourly GitHub Actions (`scraper/main.py --once`) scrapes the Strava club feed, appends rows to Google Sheets via `apps_script/webhook.js`, and posts Discord alerts. Streamlit Community Cloud serves `streamlit_dashboard/` from that Sheet's published CSV. (`README.md` describes retired Apps Script Strava polling and Gemini commentary; follow this guide instead.)
+Scheduled GitHub Actions (`scraper/main.py --once`) scrapes the Strava club feed, appends rows to Google Sheets via `apps_script/webhook.js`, and posts Discord alerts. Streamlit Community Cloud serves `streamlit_dashboard/` from that Sheet's published CSV. (`README.md` describes retired Apps Script Strava polling and Gemini commentary; follow this guide instead.)
 
 ## Guides
 

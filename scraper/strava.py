@@ -1,19 +1,32 @@
 import logging
 import re
-from datetime import datetime, timezone, timedelta
+import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 
 from scraper.config import (
     STRAVA_CLUB_ID,
     STRAVA_SESSION_COOKIE,
+    TIMEZONE,
     get_effective_distance,
     get_team,
     to_title_case,
 )
 
 logger = logging.getLogger(__name__)
+NZ_TZ = ZoneInfo(TIMEZONE)
+
+
+class StravaAuthError(Exception):
+    """Raised when Strava rejects or lacks a valid session cookie."""
+
+
+class StravaFetchError(Exception):
+    """Raised when all Strava club feed endpoints fail or return no activities."""
 
 
 def clean_number(val_str: str) -> float:
@@ -63,13 +76,15 @@ def parse_duration_string(time_str: str) -> float:
 
 
 def format_date_mm_dd_yyyy(date_str: str) -> str:
-    """Formats ISO date string into M/D/YYYY format (e.g. 8/28/2026) for Google Sheets."""
+    """Formats ISO date string into M/D/YYYY format in Pacific/Auckland time."""
     if not date_str:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(NZ_TZ)
         return f"{now.month}/{now.day}/{now.year}"
     try:
         clean_iso = date_str.replace("Z", "+00:00")
         dt = datetime.fromisoformat(clean_iso)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(NZ_TZ)
         return f"{dt.month}/{dt.day}/{dt.year}"
     except Exception:
         pass
@@ -82,8 +97,8 @@ def format_date_mm_dd_yyyy(date_str: str) -> str:
 
 
 def parse_relative_date(date_text: str) -> str:
-    """Parses relative and standard date text from Strava feed into M/D/YYYY string."""
-    now = datetime.now(timezone.utc)
+    """Parses relative and standard date text from Strava feed into M/D/YYYY string in Pacific/Auckland."""
+    now = datetime.now(NZ_TZ)
     if not date_text:
         return f"{now.month}/{now.day}/{now.year}"
 
@@ -136,10 +151,11 @@ class StravaClubScraper:
     def fetch_recent_activities(self) -> List[Dict[str, Any]]:
         """
         Fetches recent activities from the Strava club page.
-        Attempts JSON recent_activity endpoint, feed endpoints, and HTML feed parsing.
+        Attempts JSON feed endpoints and HTML feed parsing with short retries.
+        Raises StravaAuthError on missing/expired sessions and StravaFetchError if all URLs fail.
         """
         if not self.session_cookie:
-            logger.warning("STRAVA_SESSION_COOKIE is empty. Session cookie needed for private club data.")
+            raise StravaAuthError("STRAVA_SESSION_COOKIE is missing. Session cookie is required for private club data.")
 
         candidate_urls = [
             f"https://www.strava.com/clubs/{self.club_id}/feed?feed_type=club&club_id={self.club_id}&num_entries=100",
@@ -148,7 +164,7 @@ class StravaClubScraper:
             f"https://www.strava.com/dashboard/feed?feed_type=club&club_id={self.club_id}&num_entries=100",
             f"https://www.strava.com/clubs/{self.club_id}/recent_activity?num_entries=100",
             f"https://www.strava.com/clubs/{self.club_id}/recent_activity",
-            f"https://www.strava.com/clubs/{self.club_id}"
+            f"https://www.strava.com/clubs/{self.club_id}",
         ]
 
         headers_ajax = {
@@ -157,36 +173,84 @@ class StravaClubScraper:
             "Referer": f"https://www.strava.com/clubs/{self.club_id}",
         }
 
+        max_attempts = 2
+        diagnostics: List[tuple[str, str, str]] = []
+        saw_403 = False
+
         for url in candidate_urls:
-            try:
-                res = self.session.get(url, headers=headers_ajax, timeout=15)
-                logger.info(f"Checking feed URL {url} -> HTTP {res.status_code} (len: {len(res.text)})")
+            res = None
+            last_err: Optional[str] = None
+            for attempt in range(1, max_attempts + 1):
+                res = None
+                try:
+                    res = self.session.get(url, headers=headers_ajax, timeout=15)
+                except requests.RequestException as e:
+                    last_err = f"{type(e).__name__}: {e}"
+                    logger.warning(f"Error checking {url} (attempt {attempt}/{max_attempts}): {last_err}")
+                    if attempt < max_attempts:
+                        time.sleep(2.0)
+                    continue
 
-                if "login" in res.url.lower():
-                    logger.error("Strava redirected to login! Check STRAVA_SESSION_COOKIE.")
-                    return []
+                if res.status_code == 429 or res.status_code >= 500:
+                    last_err = f"HTTP {res.status_code}"
+                    logger.warning(f"Transient HTTP {res.status_code} for {url} (attempt {attempt}/{max_attempts})")
+                    if attempt < max_attempts:
+                        time.sleep(2.0)
+                    continue
+                break
 
-                if res.status_code == 200:
-                    # 1. Try JSON parsing
-                    try:
-                        data = res.json()
-                        activities = self._parse_json_feed(data)
-                        if activities:
-                            logger.info(f"Successfully parsed {len(activities)} activities from {url} JSON.")
-                            return activities
-                    except Exception:
-                        pass
+            if res is None:
+                diagnostics.append((url, last_err or "Request failed", ""))
+                continue
 
-                    # 2. Try HTML parsing
-                    activities = self._parse_html_feed(res.text)
+            final_url = str(res.url or "")
+            final_path = urlparse(final_url).path.lower()
+            logger.info(f"Checking feed URL {url} -> HTTP {res.status_code} (len: {len(res.text)})")
+            diagnostics.append((url, f"HTTP {res.status_code}", final_url))
+
+            if (
+                "login" in final_url.lower()
+                or "/onboarding" in final_path
+                or "/session" in final_path
+                or res.status_code == 401
+            ):
+                raise StravaAuthError(
+                    f"Strava rejected session cookie (HTTP {res.status_code}, redirected to {final_url}). "
+                    "Refresh STRAVA_SESSION_COOKIE."
+                )
+
+            if res.status_code == 403:
+                saw_403 = True
+                continue
+
+            if res.status_code == 200:
+                # 1. Try JSON parsing
+                try:
+                    data = res.json()
+                    activities = self._parse_json_feed(data)
                     if activities:
-                        logger.info(f"Successfully parsed {len(activities)} activities from {url} HTML.")
+                        logger.info(f"Successfully parsed {len(activities)} activities from {url} JSON.")
                         return activities
-            except Exception as e:
-                logger.warning(f"Error checking {url}: {e}")
+                except Exception:
+                    pass
 
-        logger.warning(f"All candidate URLs checked for club {self.club_id} but 0 activities matched.")
-        return []
+                # 2. Try HTML parsing
+                activities = self._parse_html_feed(res.text)
+                if activities:
+                    logger.info(f"Successfully parsed {len(activities)} activities from {url} HTML.")
+                    return activities
+
+        summary = "; ".join(
+            f"{status} ({url.replace('https://www.strava.com', '')})"
+            for url, status, _ in diagnostics
+        )
+        if saw_403:
+            raise StravaFetchError(
+                f"Strava blocked or returned 0 activities (likely CloudFront/WAF HTTP 403 on datacenter IP). Attempts: {summary}"
+            )
+        raise StravaFetchError(
+            f"All candidate URLs checked for club {self.club_id} but 0 activities matched. Attempts: {summary}"
+        )
 
     def _parse_json_feed(self, data: Any) -> List[Dict[str, Any]]:
         """Parses Strava internal JSON feed models and modern entry structures."""
@@ -236,7 +300,7 @@ class StravaClubScraper:
                     activity_type = act.get("type") or "Workout"
                     title = act.get("activityName") or activity_type
                     activity_id = str(act.get("id") or "")
-                    date_str = act.get("startDate") or datetime.now(timezone.utc).isoformat()
+                    date_str = act.get("startDate") or datetime.now(NZ_TZ).isoformat()
 
                     dist_km = 0.0
                     duration_min = 0.0

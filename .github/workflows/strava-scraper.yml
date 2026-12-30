@@ -2,9 +2,15 @@ name: Strava Club Scraper
 
 on:
   schedule:
-    # Run every hour on the hour
-    - cron: '0 * * * *'
+    # Run every 2 hours
+    - cron: '0 */2 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Scrape and deduplicate without writing to Google Sheets or Discord'
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -16,6 +22,7 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repository
@@ -33,8 +40,15 @@ jobs:
 
       - name: Run Strava club scraper
         env:
+          STRAVA_CLUB_ID: ${{ vars.STRAVA_CLUB_ID || '1346373' }}
           STRAVA_SESSION_COOKIE: ${{ secrets.STRAVA_SESSION_COOKIE }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           WEBHOOK_SECRET_KEY: ${{ secrets.WEBHOOK_SECRET_KEY || 'sleep-comp-secret-key' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python scraper/main.py --once
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python scraper/main.py --once --dry-run
+          else
+            python scraper/main.py --once
+          fi

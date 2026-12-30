@@ -4,24 +4,32 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scraper.config import POLL_INTERVAL_MINUTES, STRAVA_SESSION_COOKIE, STRAVA_CLUB_ID
-from scraper.discord_notifier import DiscordNotifier
-from scraper.sheet_sync import SheetSync
-from scraper.strava import StravaClubScraper
+from scraper.config import (
+    ALERT_WEBHOOK_URL,
+    POLL_INTERVAL_MINUTES,
+    STRAVA_CLUB_ID,
+    STRAVA_SESSION_COOKIE,
+)
+from scraper.discord_notifier import DiscordNotifier, send_failure_alert
+from scraper.sheet_sync import SheetSync, SheetSyncError
+from scraper.strava import StravaAuthError, StravaClubScraper, StravaFetchError
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_AUTH_ERROR = 2
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)]
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("strava_scraper")
 
@@ -30,7 +38,7 @@ def save_activities_to_csv(activities: List[Dict[str, Any]], filepath: str) -> N
     """Saves activities to CSV formatted identically to the Google Sheet tab."""
     fieldnames = [
         "ID", "Name", "Team", "Date", "Distance (km)",
-        "Effort", "Time (min)", "Pace (min/km)", "Elevation (m)", "Type"
+        "Effort", "Time (min)", "Pace (min/km)", "Elevation (m)", "Type",
     ]
     with open(filepath, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -46,46 +54,199 @@ def save_activities_to_csv(activities: List[Dict[str, Any]], filepath: str) -> N
                 "Time (min)": act.get("duration_min", 0),
                 "Pace (min/km)": act.get("pace", 0),
                 "Elevation (m)": act.get("elevation", 0),
-                "Type": act.get("activity_type", "Workout")
+                "Type": act.get("activity_type", "Workout"),
             })
     logger.info(f"Saved {len(activities)} activities to {filepath}")
+
+
+def _print_activity_summary(activities: List[Dict[str, Any]], header: str) -> None:
+    print("\n" + "=" * 80)
+    print(f"  {header} ({len(activities)} items)")
+    print("=" * 80)
+    for a in activities:
+        print(
+            f"  • {a['date']} | {a['first_name']:<10} ({a['team']:<6}) | "
+            f"{a['activity_type']:<10} | {a['distance_km']:>5.2f} km | "
+            f"{a['effective_distance_km']:>5.2f} pts | {a['title']}"
+        )
+    print("=" * 80 + "\n")
+
+
+def _write_step_summary(result: Dict[str, Any]) -> None:
+    """Writes a concise Markdown summary to GITHUB_STEP_SUMMARY when running in GitHub Actions."""
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+
+    mode = "Dry Run" if result["dry_run"] else "Live Sync"
+    status = result["status"]
+    lines = [
+        f"## Strava Club Scraper ({mode}) — {status}",
+        "",
+        f"- **Exit code**: `{result['exit_code']}`",
+        f"- **Scraped from feed**: `{result['scraped_count']}`",
+        f"- **Existing in sheet**: `{result['existing_count']}`",
+        f"- **New activities found**: `{len(result['new_activities'])}`",
+    ]
+
+    if not result["dry_run"] and result["exit_code"] == EXIT_OK:
+        lines.append(f"- **Appended to sheet**: `{result['added_count']}`")
+        lines.append(f"- **Discord sent / failed**: `{result['discord_sent']}` / `{result['discord_failed']}`")
+
+    if result["error_message"]:
+        lines.extend([
+            "",
+            f"### Error",
+            f"```text\n{result['error_message']}\n```",
+        ])
+        if result["remediation"]:
+            lines.append(f"**Next step**: {result['remediation']}")
+
+    new_acts = result["new_activities"]
+    if new_acts:
+        heading = "### Would Append (Dry Run)" if result["dry_run"] else "### New Activities"
+        lines.extend([
+            "",
+            heading,
+            "",
+            "| Date | Athlete | Team | Type | Distance | Effort | Title |",
+            "| :--- | :--- | :--- | :--- | ---: | ---: | :--- |",
+        ])
+        for a in new_acts[:30]:
+            title = str(a.get("title", "")).replace("|", "\\|")
+            lines.append(
+                f"| {a['date']} | {a['first_name']} | {a['team']} | {a['activity_type']} "
+                f"| {a['distance_km']:.2f} km | {a['effective_distance_km']:.2f} | {title} |"
+            )
+        if len(new_acts) > 30:
+            lines.append(f"\n*...and {len(new_acts) - 30} more.*")
+
+    try:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n\n")
+    except Exception as e:
+        logger.warning(f"Failed to write GITHUB_STEP_SUMMARY: {e}")
+
+
+def _github_run_url() -> str:
+    server = os.getenv("GITHUB_SERVER_URL", "").strip().rstrip("/")
+    repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    run_id = os.getenv("GITHUB_RUN_ID", "").strip()
+    if server and repo and run_id:
+        return f"{server}/{repo}/actions/runs/{run_id}"
+    return ""
 
 
 def run_scrape_cycle(
     session_cookie: Optional[str] = None,
     output_file: Optional[str] = None,
-    club_id: Optional[str] = None
-) -> int:
-    """Executes a single scrape, deduplication, local save / sheet update, and notification cycle."""
-    logger.info("Starting Strava scraping cycle...")
+    club_id: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Executes a single scrape, deduplication, sync, and notification cycle.
+    Returns a structured result dict with exit_code (0=OK, 1=error, 2=auth/config error).
+    """
+    logger.info(f"Starting Strava scraping cycle (dry_run={dry_run})...")
 
-    cookie = session_cookie or STRAVA_SESSION_COOKIE
+    result: Dict[str, Any] = {
+        "status": "FAILED",
+        "exit_code": EXIT_ERROR,
+        "dry_run": dry_run,
+        "scraped_count": 0,
+        "existing_count": 0,
+        "new_activities": [],
+        "added_count": 0,
+        "discord_sent": 0,
+        "discord_failed": 0,
+        "error_message": "",
+        "remediation": "",
+    }
+
+    cookie = (session_cookie or STRAVA_SESSION_COOKIE or "").strip()
     if not cookie:
-        logger.error(
-            "No STRAVA_SESSION_COOKIE provided! Please provide it via:\n"
-            "  1. --cookie argument (e.g. --cookie \"<your_session_cookie>\")\n"
-            "  2. STRAVA_SESSION_COOKIE environment variable\n"
-            "  3. .env file in the strava_dashboard root\n\n"
-            "To get your cookie from Chrome: Inspect -> Application -> Cookies -> https://www.strava.com -> _strava4_session"
+        msg = (
+            "No STRAVA_SESSION_COOKIE provided. Set it via GitHub Actions secret "
+            "STRAVA_SESSION_COOKIE, .env, or --cookie."
         )
-        return 0
+        logger.error(msg)
+        result.update(
+            status="AUTH_ERROR",
+            exit_code=EXIT_AUTH_ERROR,
+            error_message=msg,
+            remediation="Copy `_strava4_session` from Strava browser cookies and update the `STRAVA_SESSION_COOKIE` secret.",
+        )
+        _write_step_summary(result)
+        return result
+
+    sheet_sync = SheetSync()
+    if os.getenv("GITHUB_ACTIONS") == "true" and not dry_run and not sheet_sync.webhook_url:
+        msg = "SHEET_WEBHOOK_URL secret is not configured in GitHub Actions."
+        logger.error(msg)
+        result.update(
+            status="CONFIG_ERROR",
+            exit_code=EXIT_AUTH_ERROR,
+            error_message=msg,
+            remediation="Add the Apps Script Web App `/exec` URL to the `SHEET_WEBHOOK_URL` repository secret.",
+        )
+        _write_step_summary(result)
+        return result
 
     scraper = StravaClubScraper(club_id=club_id, session_cookie=cookie)
-    sheet_sync = SheetSync()
     discord_notifier = DiscordNotifier()
 
-    # 1. Fetch existing activity IDs from Google Sheet (webhook or published CSV)
-    existing_ids = sheet_sync.get_existing_ids()
-    existing_ids_set = set(str(eid).strip() for eid in existing_ids if eid)
+    try:
+        # 1. Fetch existing activity IDs from Google Sheet (webhook or published CSV)
+        existing_ids = sheet_sync.get_existing_ids()
+        existing_ids_set = {str(eid).strip() for eid in existing_ids if eid}
+        result["existing_count"] = len(existing_ids_set)
 
-    # 2. Scrape recent club activities from Strava
-    scraped_activities = scraper.fetch_recent_activities()
-    if not scraped_activities:
-        logger.info("No activities returned from Strava club feed.")
-        return 0
+        # 2. Scrape recent club activities from Strava
+        scraped_activities = scraper.fetch_recent_activities()
+        result["scraped_count"] = len(scraped_activities)
+
+    except StravaAuthError as e:
+        logger.error(str(e))
+        result.update(
+            status="AUTH_ERROR",
+            exit_code=EXIT_AUTH_ERROR,
+            error_message=str(e),
+            remediation="Copy a fresh `_strava4_session` cookie from Strava and update the `STRAVA_SESSION_COOKIE` secret.",
+        )
+        _write_step_summary(result)
+        return result
+    except StravaFetchError as e:
+        logger.error(str(e))
+        remediation = (
+            "If Strava returned HTTP 403 from GitHub's datacenter IP, switch to a local macOS launchd job running `run_scrape.sh --once`."
+            if "403" in str(e)
+            else "Inspect the HTTP statuses above; Strava may be down or its club feed markup may have changed."
+        )
+        result.update(
+            status="FETCH_ERROR",
+            exit_code=EXIT_ERROR,
+            error_message=str(e),
+            remediation=remediation,
+        )
+        _write_step_summary(result)
+        return result
+    except SheetSyncError as e:
+        logger.error(str(e))
+        is_auth = "unauthorized" in str(e).lower()
+        result.update(
+            status="AUTH_ERROR" if is_auth else "SYNC_ERROR",
+            exit_code=EXIT_AUTH_ERROR if is_auth else EXIT_ERROR,
+            error_message=str(e),
+            remediation=(
+                "Verify `WEBHOOK_SECRET_KEY` matches Apps Script Script Properties."
+                if is_auth
+                else "Verify `SHEET_WEBHOOK_URL` and the published Google Sheet CSV are reachable."
+            ),
+        )
+        _write_step_summary(result)
+        return result
 
     # 3. Deduplicate by exact unique_id matching
-    new_activities = []
+    new_activities: List[Dict[str, Any]] = []
     seen_ids = set()
 
     for act in scraped_activities:
@@ -95,66 +256,112 @@ def run_scrape_cycle(
         elif uid in seen_ids:
             logger.info(f"Duplicate in current batch: {uid}")
         else:
-            logger.info(f"✨ NEW activity detected: {uid}")
+            logger.info(f"NEW activity detected: {uid}")
             new_activities.append(act)
             seen_ids.add(uid)
 
+    result["new_activities"] = new_activities
     logger.info(f"Found {len(new_activities)} new activities (out of {len(scraped_activities)} scraped).")
 
-    # 4. Save newly found activities to local CSV if specified or by default
+    # 4. Dry-run mode: report only, never mutate Sheet or post to Discord
+    if dry_run:
+        if output_file and new_activities:
+            save_activities_to_csv(new_activities, output_file)
+        if new_activities:
+            _print_activity_summary(new_activities, "DRY RUN — WOULD APPEND")
+        else:
+            logger.info("Dry run complete: all scraped activities are already present in the Google Sheet.")
+        result.update(status="OK (DRY RUN)", exit_code=EXIT_OK)
+        _write_step_summary(result)
+        return result
+
+    # 5. Save to local CSV when explicitly requested or when running locally without webhook
     if output_file or not sheet_sync.webhook_url:
         out_path = output_file or "new_activities.csv"
         if new_activities:
             save_activities_to_csv(new_activities, out_path)
-            print("\n" + "=" * 80)
-            print(f"  NEW ACTIVITIES SUMMARY ({len(new_activities)} items)")
-            print("=" * 80)
-            for a in new_activities:
-                print(f"  • {a['date']} | {a['first_name']:<10} ({a['team']:<6}) | "
-                      f"{a['activity_type']:<10} | {a['distance_km']:>5.2f} km | "
-                      f"{a['effective_distance_km']:>5.2f} pts | {a['title']}")
-            print("=" * 80 + "\n")
+            _print_activity_summary(new_activities, "NEW ACTIVITIES SUMMARY")
         else:
             logger.info("All scraped activities are already present in the Google Sheet.")
 
     if not new_activities:
-        return 0
+        result.update(status="OK", exit_code=EXIT_OK)
+        _write_step_summary(result)
+        return result
 
-    # 5. Append new activities to Google Sheet if webhook configured
+    # 6. Append new activities to Google Sheet if webhook configured
     if sheet_sync.webhook_url:
-        added_count, added_ids = sheet_sync.append_activities(new_activities)
+        try:
+            added_count, added_ids = sheet_sync.append_activities(new_activities)
+        except SheetSyncError as e:
+            logger.error(str(e))
+            is_auth = "unauthorized" in str(e).lower()
+            result.update(
+                status="AUTH_ERROR" if is_auth else "SYNC_ERROR",
+                exit_code=EXIT_AUTH_ERROR if is_auth else EXIT_ERROR,
+                error_message=str(e),
+                remediation=(
+                    "Verify `WEBHOOK_SECRET_KEY` matches Apps Script Script Properties."
+                    if is_auth
+                    else "Check the Apps Script deployment logs and `SHEET_WEBHOOK_URL`."
+                ),
+            )
+            _write_step_summary(result)
+            return result
+
+        result["added_count"] = added_count
         if added_count > 0:
             if added_ids:
                 activities_to_notify = [act for act in new_activities if act["unique_id"] in added_ids]
             else:
                 activities_to_notify = new_activities[:added_count]
             logger.info(f"Sending Discord notifications for {len(activities_to_notify)} appended activities...")
-            discord_notifier.send_activity_notifications(activities_to_notify)
+            sent, failed = discord_notifier.send_activity_notifications(activities_to_notify)
+            result["discord_sent"] = sent
+            result["discord_failed"] = failed
+            if failed > 0:
+                logger.warning(f"{failed} Discord notification(s) failed to send (rows were already appended to Sheet).")
         else:
             logger.info("0 activities added to Google Sheet. Skipping Discord notifications.")
         logger.info(f"Scrape cycle complete. Added {added_count} items to Google Sheet.")
-        return added_count
     else:
         logger.info(
             f"Local scrape complete. Found {len(new_activities)} new activities. "
             f"(SHEET_WEBHOOK_URL not configured, saved locally to {output_file or 'new_activities.csv'})"
         )
-        return len(new_activities)
+
+    result.update(status="OK", exit_code=EXIT_OK)
+    _write_step_summary(result)
+    return result
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Strava Club Activity Scraper Service")
     parser.add_argument("--once", action="store_true", help="Run a single scrape cycle and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Scrape and deduplicate without writing to Google Sheets or Discord")
     parser.add_argument("--cookie", "-c", type=str, default="", help="Strava _strava4_session cookie value")
-    parser.add_argument("--output", "-o", type=str, default="new_activities.csv", help="Output CSV path for new activities")
+    parser.add_argument("--output", "-o", type=str, default=None, help="Optional CSV output path for new activities")
     parser.add_argument("--club-id", type=str, default=STRAVA_CLUB_ID, help="Strava Club ID (default: 1346373)")
     args = parser.parse_args()
 
     logger.info("=== Strava Club Scraper Service Initialized ===")
 
-    # Always default to running once when executed via CLI directly unless polling requested
-    if args.once or args.cookie or args.output:
-        run_scrape_cycle(session_cookie=args.cookie, output_file=args.output, club_id=args.club_id)
+    if args.once or args.cookie or args.output or args.dry_run:
+        result = run_scrape_cycle(
+            session_cookie=args.cookie,
+            output_file=args.output,
+            club_id=args.club_id,
+            dry_run=args.dry_run,
+        )
+        if result["exit_code"] != EXIT_OK:
+            send_failure_alert(
+                ALERT_WEBHOOK_URL,
+                title=f"Strava Scraper Failed ({result['status']})",
+                details=f"{result['error_message']}\n\n{result['remediation']}".strip(),
+                run_url=_github_run_url(),
+            )
+            logger.error(f"Run failed with exit code {result['exit_code']}.")
+            sys.exit(result["exit_code"])
         logger.info("Run complete. Exiting.")
         return
 
@@ -163,7 +370,17 @@ def main():
 
     while True:
         try:
-            run_scrape_cycle(session_cookie=args.cookie, output_file=args.output, club_id=args.club_id)
+            result = run_scrape_cycle(
+                session_cookie=args.cookie,
+                output_file=args.output,
+                club_id=args.club_id,
+            )
+            if result["exit_code"] != EXIT_OK:
+                send_failure_alert(
+                    ALERT_WEBHOOK_URL,
+                    title=f"Strava Scraper Failed ({result['status']})",
+                    details=f"{result['error_message']}\n\n{result['remediation']}".strip(),
+                )
         except Exception as e:
             logger.error(f"Unexpected error during scrape cycle: {e}", exc_info=True)
 
