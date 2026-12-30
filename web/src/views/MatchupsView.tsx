@@ -1,0 +1,617 @@
+import { useMemo, useState } from "react";
+import type * as echarts from "echarts";
+import { EChart, chartThemeColors } from "../components/EChart";
+import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
+import { getTeamColor } from "../lib/constants";
+import type { Activity } from "../lib/data";
+import {
+  computeCumulativeRace,
+  computeH2HMonthlyRecord,
+  computeH2HSportComparison,
+  computeMatchupLeadStats,
+  computeSeasonRecords,
+  computeStandings,
+  formatDateDisplay,
+  formatDuration,
+  formatEffort,
+  formatMonthShort,
+  splitDivergingSeries,
+} from "../lib/metrics";
+
+interface MatchupsViewProps {
+  yearActivities: Activity[];
+  athlete1: string;
+  athlete2: string;
+  onChangeAthletes: (a1: string, a2: string) => void;
+  onOpenAthlete: (athlete: string) => void;
+  isDark: boolean;
+}
+
+function chooseContrastPair(team1: string, team2: string, isDark: boolean): [string, string] {
+  if (team1 !== team2) {
+    return [getTeamColor(team1, isDark), getTeamColor(team2, isDark)];
+  }
+  if (team1 === "Ravi") {
+    return [isDark ? "#3b82f6" : "#2563eb", "#f43f5e"];
+  }
+  return [isDark ? "#f97316" : "#ea580c", isDark ? "#38bdf8" : "#0284c7"];
+}
+
+export function MatchupsView({
+  yearActivities,
+  athlete1,
+  athlete2,
+  onChangeAthletes,
+  onOpenAthlete,
+  isDark,
+}: MatchupsViewProps) {
+  const [chartMode, setChartMode] = useState<"race" | "gap">("gap");
+  const tc = chartThemeColors(isDark);
+
+  const standings = useMemo(() => computeStandings(yearActivities), [yearActivities]);
+  const records = useMemo(() => computeSeasonRecords(yearActivities), [yearActivities]);
+
+  const a1 = useMemo(
+    () => (athlete1 && standings.some((s) => s.name === athlete1) ? athlete1 : standings[0]?.name ?? ""),
+    [athlete1, standings],
+  );
+  const a2 = useMemo(() => {
+    if (athlete2 && athlete2 !== a1 && standings.some((s) => s.name === athlete2)) {
+      return athlete2;
+    }
+    return standings.find((s) => s.name !== a1)?.name ?? a1;
+  }, [athlete2, a1, standings]);
+
+  const row1 = standings.find((s) => s.name === a1);
+  const row2 = standings.find((s) => s.name === a2);
+
+  const [color1, color2] = chooseContrastPair(row1?.team ?? "Ravi", row2?.team ?? "Srikar", isDark);
+
+  const presets = useMemo(() => {
+    const list: Array<{ label: string; a1: string; a2: string; sub: string }> = [];
+    if (standings.length >= 2) {
+      list.push({
+        label: "Top Two",
+        a1: standings[0].name,
+        a2: standings[1].name,
+        sub: `${standings[0].name} vs ${standings[1].name}`,
+      });
+    }
+    if (records.closestRivalry) {
+      list.push({
+        label: "Closest",
+        a1: records.closestRivalry.a1.name,
+        a2: records.closestRivalry.a2.name,
+        sub: `${formatEffort(records.closestRivalry.gap)} gap`,
+      });
+    }
+    if (standings.some((s) => s.name === "Srikar") && standings.some((s) => s.name === "Ravi")) {
+      list.push({ label: "Captains", a1: "Srikar", a2: "Ravi", sub: "Srikar vs Ravi" });
+    }
+    if (standings.some((s) => s.name === "Ravi") && standings.some((s) => s.name === "Ben")) {
+      list.push({ label: "3rd vs 4th", a1: "Ravi", a2: "Ben", sub: "Ravi vs Ben" });
+    }
+    return list;
+  }, [standings, records]);
+
+  const dateBounds = useMemo(() => {
+    if (yearActivities.length === 0) return { start: "2026-01-01", end: "2026-12-31" };
+    return {
+      start: yearActivities.reduce((m, a) => (a.dateStr < m ? a.dateStr : m), yearActivities[0].dateStr),
+      end: yearActivities.reduce((m, a) => (a.dateStr > m ? a.dateStr : m), yearActivities[0].dateStr),
+    };
+  }, [yearActivities]);
+
+  const monthly = useMemo(
+    () => computeH2HMonthlyRecord(yearActivities, a1, a2),
+    [yearActivities, a1, a2],
+  );
+
+  const raceData = useMemo(
+    () => computeCumulativeRace(yearActivities, "name", [a1, a2], dateBounds.start, dateBounds.end),
+    [yearActivities, a1, a2, dateBounds],
+  );
+
+  const sportCompare = useMemo(
+    () => computeH2HSportComparison(yearActivities, a1, a2),
+    [yearActivities, a1, a2],
+  );
+
+  const leadStats = useMemo(
+    () => computeMatchupLeadStats(raceData.dates, raceData.series[a1] ?? [], raceData.series[a2] ?? []),
+    [raceData, a1, a2],
+  );
+
+  const raceOption = useMemo<echarts.EChartsOption>(() => {
+    const monthTick = (val: string) => {
+      const [, m, d] = val.split("-").map(Number);
+      return d === 1 ? formatMonthShort(m) : "";
+    };
+
+    const s1 = raceData.series[a1] ?? [];
+    const s2 = raceData.series[a2] ?? [];
+
+    if (chartMode === "race") {
+      return {
+        tooltip: {
+          trigger: "axis",
+          backgroundColor: tc.tooltipBg,
+          borderColor: tc.tooltipBorder,
+          textStyle: { color: tc.tooltipText, fontSize: 12 },
+          formatter: (params: unknown) => {
+            const arr = Array.isArray(params)
+              ? (params as Array<{ axisValue: string; seriesName: string; data: number }>)
+              : [];
+            if (arr.length === 0) return "";
+            const header = `<strong>${formatDateDisplay(arr[0].axisValue)}</strong>`;
+            if (arr.length === 1) return `${header}<br/>${arr[0].seriesName}: ${formatEffort(arr[0].data)}`;
+            const gap = Math.abs(arr[0].data - arr[1].data);
+            return `${header}<br/>${arr[0].seriesName}: ${formatEffort(arr[0].data)}<br/>${arr[1].seriesName}: ${formatEffort(arr[1].data)}<br/>Gap: ${formatEffort(gap)}`;
+          },
+        },
+        legend: {
+          top: 0,
+          left: 0,
+          textStyle: { color: tc.muted, fontSize: 11 },
+        },
+        grid: { left: 8, right: 16, top: 34, bottom: 24, containLabel: true },
+        xAxis: {
+          type: "category",
+          data: raceData.dates,
+          boundaryGap: false,
+          axisLine: { lineStyle: { color: tc.axisLine } },
+          axisTick: { show: false },
+          axisLabel: { color: tc.muted, fontSize: 10, interval: 0, formatter: monthTick },
+        },
+        yAxis: {
+          type: "value",
+          splitLine: { lineStyle: { color: tc.grid } },
+          axisLabel: { color: tc.muted, fontSize: 10 },
+        },
+        series: [
+          {
+            name: a1,
+            type: "line",
+            smooth: 0.25,
+            showSymbol: false,
+            lineStyle: { width: 2.3, color: color1 },
+            itemStyle: { color: color1 },
+            data: s1,
+          },
+          {
+            name: a2,
+            type: "line",
+            smooth: 0.25,
+            showSymbol: false,
+            lineStyle: { width: 2.3, color: color2 },
+            itemStyle: { color: color2 },
+            data: s2,
+          },
+        ],
+      };
+    }
+
+    const diff = s1.map((v, i) => Number((v - (s2[i] ?? 0)).toFixed(2)));
+    const absMax = Math.max(...diff.map((d) => Math.abs(d)), 20);
+    const yBound = Math.max(50, Math.ceil(absMax / 50) * 50);
+    const { pos, neg } = splitDivergingSeries(diff);
+
+    const monthIndices = new Map<number, string>();
+    raceData.dates.forEach((dateStr, idx) => {
+      const [, m, d] = dateStr.split("-").map(Number);
+      if (d === 1) monthIndices.set(idx, formatMonthShort(m));
+    });
+
+    return {
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: tc.tooltipBg,
+        borderColor: tc.tooltipBorder,
+        textStyle: { color: tc.tooltipText, fontSize: 12 },
+        formatter: (params: unknown) => {
+          const arr = Array.isArray(params)
+            ? (params as Array<{ value?: [number, number | null] }>)
+            : [];
+          const xRaw = arr[0]?.value?.[0];
+          if (typeof xRaw !== "number") return "";
+          const idx = Math.max(0, Math.min(raceData.dates.length - 1, Math.round(xRaw)));
+          const d = diff[idx] ?? 0;
+          const leader = d >= 0 ? a1 : a2;
+          return `<strong>${formatDateDisplay(raceData.dates[idx])}</strong><br/>${leader} leads by <strong>+${formatEffort(Math.abs(d))}</strong><br/>${a1}: ${formatEffort(s1[idx] ?? 0)} · ${a2}: ${formatEffort(s2[idx] ?? 0)}`;
+        },
+      },
+      grid: { left: 8, right: 16, top: 18, bottom: 24, containLabel: true },
+      xAxis: {
+        type: "value",
+        min: 0,
+        max: Math.max(1, raceData.dates.length - 1),
+        interval: 1,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: {
+          color: tc.muted,
+          fontSize: 10,
+          showMinLabel: true,
+          hideOverlap: true,
+          formatter: (val: number) => monthIndices.get(Math.round(val)) ?? "",
+        },
+      },
+      yAxis: {
+        type: "value",
+        min: -yBound,
+        max: yBound,
+        interval: yBound / 2,
+        splitLine: { lineStyle: { color: tc.grid } },
+        axisLabel: {
+          color: tc.muted,
+          fontSize: 10,
+          formatter: (v: number) => (v === 0 ? "0" : v > 0 ? `+${v}` : String(v)),
+        },
+      },
+      series: [
+        {
+          name: `${a1} lead`,
+          type: "line",
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: 2, color: color1 },
+          itemStyle: { color: color1 },
+          areaStyle: { color: color1, opacity: isDark ? 0.2 : 0.14, origin: 0 },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: tc.axisLine, width: 1 },
+            label: { show: false },
+            data: [{ yAxis: 0 }],
+          },
+          data: pos,
+        },
+        {
+          name: `${a2} lead`,
+          type: "line",
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: 2, color: color2 },
+          itemStyle: { color: color2 },
+          areaStyle: { color: color2, opacity: isDark ? 0.2 : 0.14, origin: 0 },
+          data: neg,
+        },
+      ],
+    };
+  }, [raceData, chartMode, a1, a2, color1, color2, tc, isDark]);
+
+  const butterflyOption = useMemo<echarts.EChartsOption>(() => {
+    const rev = [...sportCompare].reverse();
+    const maxVal = Math.max(
+      ...rev.flatMap((r) => [r.a1Effort, r.a2Effort]),
+      10,
+    );
+    const bound = Math.ceil(maxVal / 20) * 20;
+
+    return {
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+        backgroundColor: tc.tooltipBg,
+        borderColor: tc.tooltipBorder,
+        textStyle: { color: tc.tooltipText, fontSize: 12 },
+        formatter: (params: unknown) => {
+          const arr = Array.isArray(params) ? (params as Array<{ seriesName: string; value: number; axisValue: string }>) : [];
+          if (arr.length === 0) return "";
+          const lines = [`<strong>${arr[0].axisValue}</strong>`];
+          for (const p of arr) {
+            lines.push(`${p.seriesName}: <strong>${formatEffort(Math.abs(p.value))}</strong>`);
+          }
+          return lines.join("<br/>");
+        },
+      },
+      legend: {
+        top: 0,
+        left: 0,
+        icon: "roundRect",
+        itemWidth: 10,
+        itemHeight: 10,
+        textStyle: { color: tc.muted, fontSize: 11 },
+      },
+      grid: { left: 8, right: 12, top: 34, bottom: 16, containLabel: true },
+      xAxis: {
+        type: "value",
+        min: -bound,
+        max: bound,
+        splitLine: { lineStyle: { color: tc.grid } },
+        axisLabel: {
+          color: tc.muted,
+          fontSize: 10,
+          formatter: (v: number) => String(Math.abs(v)),
+        },
+      },
+      yAxis: {
+        type: "category",
+        data: rev.map((r) => r.sport),
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: tc.text, fontSize: 11 },
+      },
+      series: [
+        {
+          name: a1,
+          type: "bar",
+          stack: "butterfly",
+          barMaxWidth: 18,
+          itemStyle: { color: color1, borderRadius: [3, 0, 0, 3] },
+          data: rev.map((r) => Number((-r.a1Effort).toFixed(1))),
+        },
+        {
+          name: a2,
+          type: "bar",
+          stack: "butterfly",
+          barMaxWidth: 18,
+          itemStyle: { color: color2, borderRadius: [0, 3, 3, 0] },
+          data: rev.map((r) => Number(r.a2Effort.toFixed(1))),
+        },
+      ],
+    };
+  }, [sportCompare, a1, a2, color1, color2, tc]);
+
+  if (standings.length < 2 || !row1 || !row2) {
+    return <EmptyState message="Need at least two athletes with activity data to compare." />;
+  }
+
+  const diff = row1.effort - row2.effort;
+  const leaderText =
+    Math.abs(diff) < 0.05
+      ? "Dead even"
+      : diff > 0
+        ? `${a1} +${formatEffort(diff)}`
+        : `${a2} +${formatEffort(Math.abs(diff))}`;
+
+  const compareRows = [
+    { label: "Effort", v1: formatEffort(row1.effort), v2: formatEffort(row2.effort), win1: row1.effort > row2.effort, win2: row2.effort > row1.effort },
+    { label: "Distance", v1: `${formatEffort(row1.distanceKm)} km`, v2: `${formatEffort(row2.distanceKm)} km`, win1: row1.distanceKm > row2.distanceKm, win2: row2.distanceKm > row1.distanceKm },
+    { label: "Moving Time", v1: formatDuration(row1.timeMin), v2: formatDuration(row2.timeMin), win1: row1.timeMin > row2.timeMin, win2: row2.timeMin > row1.timeMin },
+    { label: "Elevation", v1: `${Math.round(row1.elevationM).toLocaleString("en-US")} m`, v2: `${Math.round(row2.elevationM).toLocaleString("en-US")} m`, win1: row1.elevationM > row2.elevationM, win2: row2.elevationM > row1.elevationM },
+    { label: "Sessions", v1: String(row1.sessions), v2: String(row2.sessions), win1: row1.sessions > row2.sessions, win2: row2.sessions > row1.sessions },
+    {
+      label: "Avg Effort / Session",
+      v1: (row1.effort / Math.max(1, row1.sessions)).toFixed(2),
+      v2: (row2.effort / Math.max(1, row2.sessions)).toFixed(2),
+      win1: row1.effort / Math.max(1, row1.sessions) > row2.effort / Math.max(1, row2.sessions),
+      win2: row2.effort / Math.max(1, row2.sessions) > row1.effort / Math.max(1, row1.sessions),
+    },
+    {
+      label: "Avg Distance / Session",
+      v1: `${(row1.distanceKm / Math.max(1, row1.sessions)).toFixed(2)} km`,
+      v2: `${(row2.distanceKm / Math.max(1, row2.sessions)).toFixed(2)} km`,
+      win1: row1.distanceKm / Math.max(1, row1.sessions) > row2.distanceKm / Math.max(1, row2.sessions),
+      win2: row2.distanceKm / Math.max(1, row2.sessions) > row1.distanceKm / Math.max(1, row1.sessions),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+          Head-to-Head
+        </h1>
+
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => {
+            const active =
+              (a1 === p.a1 && a2 === p.a2) || (a1 === p.a2 && a2 === p.a1);
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => onChangeAthletes(p.a1, p.a2)}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? "border-[var(--text)] bg-[var(--surface-subtle)] text-[var(--text)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                }`}
+                title={p.sub}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Hero Matchup Scoreboard */}
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
+        <div className="grid items-center gap-5 md:grid-cols-3">
+          <div className="min-w-0">
+            <Select
+              ariaLabel="Select athlete 1"
+              value={a1}
+              onChange={(val) => onChangeAthletes(val, a2)}
+              dotColor={color1}
+              className="w-full"
+              options={standings.map((s) => ({
+                value: s.name,
+                label: `#${s.rank} ${s.name} (Team ${s.team})`,
+              }))}
+            />
+            <button
+              type="button"
+              onClick={() => onOpenAthlete(a1)}
+              className="mt-3 block text-left"
+            >
+              <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-4xl">
+                {formatEffort(row1.effort)}
+              </div>
+              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)] hover:underline">
+                View profile
+              </div>
+            </button>
+          </div>
+
+          <div className="text-center">
+            <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+              Effort Lead
+            </div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[var(--text)]">
+              {leaderText}
+            </div>
+            <div className="font-mono-num mt-1 text-xs text-[var(--text-muted)]">
+              Months: {monthly.wins1} – {monthly.wins2}
+              {monthly.ties > 0 ? ` (${monthly.ties} tied)` : ""}
+            </div>
+          </div>
+
+          <div className="min-w-0 md:text-right">
+            <Select
+              ariaLabel="Select athlete 2"
+              value={a2}
+              onChange={(val) => onChangeAthletes(a1, val)}
+              dotColor={color2}
+              className="w-full"
+              options={standings.map((s) => ({
+                value: s.name,
+                label: `#${s.rank} ${s.name} (Team ${s.team})`,
+              }))}
+            />
+            <button
+              type="button"
+              onClick={() => onOpenAthlete(a2)}
+              className="mt-3 inline-block md:text-right"
+            >
+              <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-4xl">
+                {formatEffort(row2.effort)}
+              </div>
+              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)] hover:underline">
+                View profile
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Gap / Race Chart */}
+      <Card>
+        <div className="mb-3 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--text)]">
+              {chartMode === "gap" ? "Effort Gap" : "Cumulative Effort Race"}
+            </h2>
+            <SegmentedControl
+              value={chartMode}
+              onChange={setChartMode}
+              options={[
+                { value: "gap", label: "Lead Gap" },
+                { value: "race", label: "Cumulative" },
+              ]}
+            />
+          </div>
+          <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+            {leadStats.peakA1Lead && (
+              <span>
+                Peak {a1} lead:{" "}
+                <strong className="text-[var(--text)]">+{formatEffort(leadStats.peakA1Lead.margin)}</strong>{" "}
+                ({formatDateDisplay(leadStats.peakA1Lead.dateStr)})
+              </span>
+            )}
+            {leadStats.peakA2Lead && (
+              <span>
+                Peak {a2} lead:{" "}
+                <strong className="text-[var(--text)]">+{formatEffort(leadStats.peakA2Lead.margin)}</strong>{" "}
+                ({formatDateDisplay(leadStats.peakA2Lead.dateStr)})
+              </span>
+            )}
+            <span>
+              <strong className="text-[var(--text)]">{leadStats.leadChanges}</strong>{" "}
+              {leadStats.leadChanges === 1 ? "lead change" : "lead changes"}
+            </span>
+          </p>
+        </div>
+        <EChart option={raceOption} height={290} isDark={isDark} />
+      </Card>
+
+      {/* 12-Month Scorestrip */}
+      <Card className="p-4 sm:p-5">
+        <div className="mb-3 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+          Monthly Results
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-12">
+          {monthly.months.map((m) => {
+            const border =
+              m.winner === a1 ? color1 : m.winner === a2 ? color2 : "rgba(148,163,184,0.35)";
+            const margin = Math.abs(m.a1Effort - m.a2Effort);
+            return (
+              <div
+                key={m.month}
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2"
+                style={{ borderTop: `3px solid ${border}` }}
+              >
+                <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                  {m.monthLabel}
+                </div>
+                <div className="mt-0.5 truncate text-xs font-semibold text-[var(--text)]">
+                  {m.winner}
+                </div>
+                <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                  {m.winner === "Tie" ? "0" : `+${Math.round(margin)}`}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Bottom Bento: Butterfly + Tale of the Tape */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <div className="mb-2 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+            Effort by Sport
+          </div>
+          {sportCompare.length === 0 ? (
+            <EmptyState message="No positive-effort sports logged." />
+          ) : (
+            <EChart option={butterflyOption} height={Math.max(220, sportCompare.length * 40)} isDark={isDark} />
+          )}
+        </Card>
+
+        <Card className="overflow-x-auto">
+          <div className="mb-3 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+            Totals &amp; Averages
+          </div>
+          <table className="w-full min-w-[340px] text-xs">
+            <thead>
+              <tr className="border-b border-[var(--border)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
+                <th className="py-2 text-right" style={{ color: color1 }}>
+                  {a1}
+                </th>
+                <th className="px-4 py-2 text-center">Metric</th>
+                <th className="py-2 text-left" style={{ color: color2 }}>
+                  {a2}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {compareRows.map((r) => (
+                <tr key={r.label}>
+                  <td
+                    className={`py-2.5 text-right tabular-nums ${
+                      r.win1 ? "font-bold text-[var(--text)]" : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {r.v1}
+                  </td>
+                  <td className="px-4 py-2.5 text-center text-[var(--text-subtle)]">{r.label}</td>
+                  <td
+                    className={`py-2.5 text-left tabular-nums ${
+                      r.win2 ? "font-bold text-[var(--text)]" : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {r.v2}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+    </div>
+  );
+}

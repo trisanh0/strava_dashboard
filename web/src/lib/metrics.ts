@@ -1,0 +1,1634 @@
+import {
+  COMPETITION_END,
+  COMPETITION_START,
+  DAYS_OF_WEEK,
+  DISTANCE_LANDMARKS,
+  type DistanceLandmark,
+  MONTH_SHORT,
+  N_SIMULATIONS,
+} from "./constants";
+import { type Activity, addDays, daysBetween, getIsoWeekday } from "./data";
+
+export interface FilterState {
+  startDate: string;
+  endDate: string;
+  preset: string;
+  teams: string[];
+  types: string[];
+  names: string[];
+}
+
+export interface FilteredScopes {
+  filtered: Activity[];
+  history: Activity[];
+  athleteScope: Activity[];
+}
+
+export function formatEffort(val: number, decimals = 1): string {
+  return val.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+export function formatDuration(totalMinutes: number): string {
+  const totalMin = Math.round(Math.max(0, totalMinutes));
+  const hoursTotal = Math.floor(totalMin / 60);
+  const minutes = totalMin % 60;
+  const days = Math.floor(hoursTotal / 24);
+  const hours = hoursTotal % 24;
+  return days > 0 ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
+}
+
+export function formatPace(minPerKm: number): string {
+  if (!Number.isFinite(minPerKm) || minPerKm <= 0) return "-";
+  const totalSec = Math.round(minPerKm * 60);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}/km`;
+}
+
+export function formatMonthShort(monthNum: number): string {
+  return MONTH_SHORT[monthNum - 1] ?? "";
+}
+
+export function formatDateDisplay(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr;
+  return `${formatMonthShort(m)} ${d}, ${y}`;
+}
+
+export function applyFilters(activities: Activity[], filters: FilterState): FilteredScopes {
+  const teamSet = new Set(filters.teams);
+  const typeSet = new Set(filters.types);
+  const nameSet = new Set(filters.names);
+
+  const filtered: Activity[] = [];
+  const history: Activity[] = [];
+  const athleteScope: Activity[] = [];
+
+  for (const a of activities) {
+    const inDate = a.dateStr >= filters.startDate && a.dateStr <= filters.endDate;
+    const inType = typeSet.has(a.type);
+    const inCat = teamSet.has(a.team) && inType && nameSet.has(a.name);
+
+    if (inCat) history.push(a);
+    if (inDate && inType) athleteScope.push(a);
+    if (inDate && inCat) filtered.push(a);
+  }
+
+  return { filtered, history, athleteScope };
+}
+
+export interface JourneyMilestones {
+  reached: boolean;
+  totalKm: number;
+  current: DistanceLandmark;
+  nextStop: DistanceLandmark | null;
+  waypoints: DistanceLandmark[];
+}
+
+export function getDistanceJourneyMilestones(distanceKm: number): JourneyMilestones {
+  const surpassed = DISTANCE_LANDMARKS.filter((lm) => lm.km <= distanceKm);
+  if (surpassed.length === 0) {
+    return {
+      reached: false,
+      totalKm: distanceKm,
+      current: DISTANCE_LANDMARKS[0],
+      nextStop: DISTANCE_LANDMARKS[1] ?? null,
+      waypoints: [],
+    };
+  }
+
+  const current = surpassed[surpassed.length - 1];
+  const nextStop = DISTANCE_LANDMARKS.find((lm) => lm.km > distanceKm) ?? null;
+  const earlier = surpassed.slice(0, -1);
+
+  const waypoints: DistanceLandmark[] = [];
+  if (earlier.length > 0 && current.km > 0) {
+    const targets = [0.22, 0.44, 0.66, 0.84].map((f) => f * current.km);
+    const used = new Set<string>();
+    for (const target of targets) {
+      let best: DistanceLandmark | null = null;
+      let bestDist = Infinity;
+      for (const lm of earlier) {
+        if (used.has(lm.name)) continue;
+        const d = Math.abs(lm.km - target);
+        if (d < bestDist) {
+          bestDist = d;
+          best = lm;
+        }
+      }
+      if (best) {
+        used.add(best.name);
+        waypoints.push(best);
+      }
+    }
+    waypoints.sort((a, b) => a.km - b.km);
+  }
+
+  return { reached: true, totalKm: distanceKm, current, nextStop, waypoints };
+}
+
+export interface MonthlyTeamResult {
+  month: string;
+  monthNum: number;
+  monthLabel: string;
+  winner: string | null;
+  winnerEffort: number;
+  runnerUpEffort: number;
+  margin: number;
+  totals: Record<string, number>;
+}
+
+export function computeMonthlyTeamResults(yearActs: Activity[], year: number): MonthlyTeamResult[] {
+  const byMonth = new Map<number, Map<string, number>>();
+  for (const a of yearActs) {
+    let tm = byMonth.get(a.monthNum);
+    if (!tm) {
+      tm = new Map();
+      byMonth.set(a.monthNum, tm);
+    }
+    tm.set(a.team, (tm.get(a.team) ?? 0) + a.effort);
+  }
+
+  const out: MonthlyTeamResult[] = [];
+  for (let m = 1; m <= 12; m++) {
+    const tm = byMonth.get(m);
+    const month = `${year}-${String(m).padStart(2, "0")}`;
+    const monthLabel = formatMonthShort(m);
+    if (!tm || tm.size === 0) {
+      out.push({
+        month,
+        monthNum: m,
+        monthLabel,
+        winner: null,
+        winnerEffort: 0,
+        runnerUpEffort: 0,
+        margin: 0,
+        totals: {},
+      });
+      continue;
+    }
+
+    const sorted = Array.from(tm.entries()).sort((a, b) => b[1] - a[1]);
+    const totals: Record<string, number> = {};
+    for (const [k, v] of sorted) totals[k] = v;
+
+    const winnerEffort = sorted[0][1];
+    const runnerUpEffort = sorted[1]?.[1] ?? 0;
+    out.push({
+      month,
+      monthNum: m,
+      monthLabel,
+      winner: sorted[0][0],
+      winnerEffort,
+      runnerUpEffort,
+      margin: winnerEffort - runnerUpEffort,
+      totals,
+    });
+  }
+  return out;
+}
+
+export interface AthleteStanding {
+  rank: number;
+  name: string;
+  team: string;
+  effort: number;
+  distanceKm: number;
+  timeMin: number;
+  elevationM: number;
+  sessions: number;
+}
+
+export function computeStandings(acts: Activity[]): AthleteStanding[] {
+  const map = new Map<string, AthleteStanding>();
+  for (const a of acts) {
+    let entry = map.get(a.name);
+    if (!entry) {
+      entry = {
+        rank: 0,
+        name: a.name,
+        team: a.team,
+        effort: 0,
+        distanceKm: 0,
+        timeMin: 0,
+        elevationM: 0,
+        sessions: 0,
+      };
+      map.set(a.name, entry);
+    }
+    entry.effort += a.effort;
+    entry.distanceKm += a.distanceKm;
+    entry.timeMin += a.timeMin;
+    entry.elevationM += a.elevationM;
+    entry.sessions += 1;
+  }
+
+  return Array.from(map.values())
+    .sort((a, b) => b.effort - a.effort || b.distanceKm - a.distanceKm)
+    .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+}
+
+export interface TeamStanding {
+  team: string;
+  effort: number;
+  distanceKm: number;
+  timeMin: number;
+  elevationM: number;
+  sessions: number;
+}
+
+export function computeTeamStandings(acts: Activity[]): TeamStanding[] {
+  const map = new Map<string, TeamStanding>();
+  for (const a of acts) {
+    let entry = map.get(a.team);
+    if (!entry) {
+      entry = {
+        team: a.team,
+        effort: 0,
+        distanceKm: 0,
+        timeMin: 0,
+        elevationM: 0,
+        sessions: 0,
+      };
+      map.set(a.team, entry);
+    }
+    entry.effort += a.effort;
+    entry.distanceKm += a.distanceKm;
+    entry.timeMin += a.timeMin;
+    entry.elevationM += a.elevationM;
+    entry.sessions += 1;
+  }
+  return Array.from(map.values()).sort((a, b) => b.effort - a.effort);
+}
+
+export interface TeamSportShare {
+  sport: string;
+  totalsByTeam: Record<string, { effort: number; pct: number }>;
+  totalEffort: number;
+}
+
+export function computeTeamSportBreakdown(acts: Activity[]): TeamSportShare[] {
+  const teams = Array.from(new Set(acts.map((a) => a.team))).sort();
+  const teamTotals = new Map<string, number>();
+  const sportMap = new Map<string, Map<string, number>>();
+
+  for (const a of acts) {
+    if (a.effort <= 0) continue;
+    teamTotals.set(a.team, (teamTotals.get(a.team) ?? 0) + a.effort);
+    let tm = sportMap.get(a.type);
+    if (!tm) {
+      tm = new Map();
+      sportMap.set(a.type, tm);
+    }
+    tm.set(a.team, (tm.get(a.team) ?? 0) + a.effort);
+  }
+
+  const out: TeamSportShare[] = [];
+  for (const [sport, tm] of sportMap.entries()) {
+    const totalsByTeam: Record<string, { effort: number; pct: number }> = {};
+    let totalEffort = 0;
+    for (const team of teams) {
+      const eff = tm.get(team) ?? 0;
+      const denom = teamTotals.get(team) ?? 1;
+      totalsByTeam[team] = { effort: eff, pct: (eff / denom) * 100 };
+      totalEffort += eff;
+    }
+    out.push({ sport, totalsByTeam, totalEffort });
+  }
+  return out.sort((a, b) => b.totalEffort - a.totalEffort);
+}
+
+export interface RankHistoryData {
+  months: string[];
+  monthNums: number[];
+  athletes: Array<{
+    name: string;
+    team: string;
+    ranks: number[];
+    cumEfforts: number[];
+    finalRank: number;
+  }>;
+}
+
+export function computeMonthlyRankHistory(yearActs: Activity[]): RankHistoryData {
+  const monthNums = Array.from(new Set(yearActs.map((a) => a.monthNum))).sort((a, b) => a - b);
+  const months = monthNums.map((m) => formatMonthShort(m));
+  const athleteTeam = new Map<string, string>();
+  const monthlyEff = new Map<string, Map<number, number>>();
+
+  for (const a of yearActs) {
+    athleteTeam.set(a.name, a.team);
+    let mm = monthlyEff.get(a.name);
+    if (!mm) {
+      mm = new Map();
+      monthlyEff.set(a.name, mm);
+    }
+    mm.set(a.monthNum, (mm.get(a.monthNum) ?? 0) + a.effort);
+  }
+
+  const names = Array.from(athleteTeam.keys()).sort();
+  const cumMap = new Map<string, number>();
+  for (const n of names) cumMap.set(n, 0);
+
+  const seriesRanks = new Map<string, number[]>();
+  const seriesEff = new Map<string, number[]>();
+  for (const n of names) {
+    seriesRanks.set(n, []);
+    seriesEff.set(n, []);
+  }
+
+  for (const m of monthNums) {
+    for (const n of names) {
+      cumMap.set(n, (cumMap.get(n) ?? 0) + (monthlyEff.get(n)?.get(m) ?? 0));
+    }
+    const ordered = [...names].sort(
+      (a, b) => (cumMap.get(b) ?? 0) - (cumMap.get(a) ?? 0) || a.localeCompare(b),
+    );
+    ordered.forEach((n, idx) => {
+      seriesRanks.get(n)?.push(idx + 1);
+      seriesEff.get(n)?.push(cumMap.get(n) ?? 0);
+    });
+  }
+
+  const athletes = names
+    .map((name) => {
+      const ranks = seriesRanks.get(name) ?? [];
+      return {
+        name,
+        team: athleteTeam.get(name) ?? "",
+        ranks,
+        cumEfforts: seriesEff.get(name) ?? [],
+        finalRank: ranks[ranks.length - 1] ?? names.length,
+      };
+    })
+    .sort((a, b) => a.finalRank - b.finalRank);
+
+  return { months, monthNums, athletes };
+}
+
+export interface StreakInfo {
+  currentDayStreak: number;
+  longestDayStreak: number;
+  currentWeekStreak: number;
+  longestWeekStreak: number;
+  activeDays: number;
+  activeWeeks: number;
+}
+
+function getMondayKey(dateStr: string): string {
+  const wd = getIsoWeekday(dateStr);
+  return addDays(dateStr, -wd);
+}
+
+export function computeStreaks(dateStrs: string[], todayStr: string): StreakInfo {
+  if (dateStrs.length === 0) {
+    return {
+      currentDayStreak: 0,
+      longestDayStreak: 0,
+      currentWeekStreak: 0,
+      longestWeekStreak: 0,
+      activeDays: 0,
+      activeWeeks: 0,
+    };
+  }
+
+  const uniqueDays = Array.from(new Set(dateStrs)).sort();
+  let longestDay = 1;
+  let run = 1;
+  for (let i = 1; i < uniqueDays.length; i++) {
+    if (daysBetween(uniqueDays[i - 1], uniqueDays[i]) === 1) {
+      run++;
+      if (run > longestDay) longestDay = run;
+    } else {
+      run = 1;
+    }
+  }
+
+  const daySet = new Set(uniqueDays);
+  let currentDay = 0;
+  let cursor = daySet.has(todayStr) ? todayStr : daySet.has(addDays(todayStr, -1)) ? addDays(todayStr, -1) : "";
+  while (cursor && daySet.has(cursor)) {
+    currentDay++;
+    cursor = addDays(cursor, -1);
+  }
+
+  const uniqueWeeks = Array.from(new Set(uniqueDays.map(getMondayKey))).sort();
+  let longestWeek = 1;
+  let wRun = 1;
+  for (let i = 1; i < uniqueWeeks.length; i++) {
+    if (daysBetween(uniqueWeeks[i - 1], uniqueWeeks[i]) === 7) {
+      wRun++;
+      if (wRun > longestWeek) longestWeek = wRun;
+    } else {
+      wRun = 1;
+    }
+  }
+
+  const weekSet = new Set(uniqueWeeks);
+  const thisMonday = getMondayKey(todayStr);
+  const prevMonday = addDays(thisMonday, -7);
+  let currentWeek = 0;
+  let wCursor = weekSet.has(thisMonday) ? thisMonday : weekSet.has(prevMonday) ? prevMonday : "";
+  while (wCursor && weekSet.has(wCursor)) {
+    currentWeek++;
+    wCursor = addDays(wCursor, -7);
+  }
+
+  return {
+    currentDayStreak: currentDay,
+    longestDayStreak: longestDay,
+    currentWeekStreak: currentWeek,
+    longestWeekStreak: longestWeek,
+    activeDays: uniqueDays.length,
+    activeWeeks: uniqueWeeks.length,
+  };
+}
+
+export interface PersonalWrapped {
+  year: number;
+  name: string;
+  team: string;
+  rank: number;
+  totalAthletes: number;
+  effort: number;
+  distanceKm: number;
+  timeMin: number;
+  elevationM: number;
+  sessions: number;
+  activeDays: number;
+  activeWeeks: number;
+  teamSharePct: number;
+  monthlyEffort: Array<{ monthLabel: string; monthNum: number; effort: number }>;
+  weeklyEffort: number[];
+  signatureSport: { type: string; sharePct: number } | null;
+  peakMonth: { monthLabel: string; effort: number } | null;
+  favoriteDay: { day: string; sessions: number } | null;
+  closestRival: { name: string; gap: number; isAhead: boolean } | null;
+}
+
+export function computePersonalWrapped(yearActs: Activity[], athlete: string, year: number): PersonalWrapped | null {
+  const athleteActs = yearActs.filter((a) => a.name === athlete);
+  if (athleteActs.length === 0) return null;
+
+  const standings = computeStandings(yearActs);
+  const row = standings.find((s) => s.name === athlete);
+  if (!row) return null;
+
+  const teamTotal = standings
+    .filter((s) => s.team === row.team)
+    .reduce((sum, s) => sum + s.effort, 0);
+
+  const monthArr = new Array<number>(12).fill(0);
+  const weekArr = new Array<number>(53).fill(0);
+  const startMonday = getMondayKey(COMPETITION_START);
+  const sportEff = new Map<string, number>();
+  const dayCounts = new Array<number>(7).fill(0);
+  const uniqueDays = new Set<string>();
+  const uniqueWeeks = new Set<string>();
+
+  for (const a of athleteActs) {
+    monthArr[a.monthNum - 1] += a.effort;
+    const wkIdx = Math.floor(daysBetween(startMonday, getMondayKey(a.dateStr)) / 7);
+    if (wkIdx >= 0 && wkIdx < weekArr.length) weekArr[wkIdx] += a.effort;
+    if (a.effort > 0) sportEff.set(a.type, (sportEff.get(a.type) ?? 0) + a.effort);
+    dayCounts[a.weekday] += 1;
+    uniqueDays.add(a.dateStr);
+    uniqueWeeks.add(getMondayKey(a.dateStr));
+  }
+
+  const monthlyEffort = monthArr.map((eff, i) => ({
+    monthLabel: MONTH_SHORT[i],
+    monthNum: i + 1,
+    effort: eff,
+  }));
+
+  const positiveSports = Array.from(sportEff.entries()).sort((a, b) => b[1] - a[1]);
+  const totalPosEff = positiveSports.reduce((s, [, v]) => s + v, 0);
+  const signatureSport =
+    positiveSports.length > 0 && totalPosEff > 0
+      ? { type: positiveSports[0][0], sharePct: (positiveSports[0][1] / totalPosEff) * 100 }
+      : null;
+
+  let peakMonth: PersonalWrapped["peakMonth"] = null;
+  for (const m of monthlyEffort) {
+    if (m.effort > 0 && (!peakMonth || m.effort > peakMonth.effort)) {
+      peakMonth = { monthLabel: m.monthLabel, effort: m.effort };
+    }
+  }
+
+  let favIdx = 0;
+  for (let i = 1; i < 7; i++) {
+    if (dayCounts[i] > dayCounts[favIdx]) favIdx = i;
+  }
+  const favoriteDay = dayCounts[favIdx] > 0 ? { day: DAYS_OF_WEEK[favIdx], sessions: dayCounts[favIdx] } : null;
+
+  let closestRival: PersonalWrapped["closestRival"] = null;
+  if (standings.length > 1) {
+    let bestGap = Infinity;
+    let bestRival: AthleteStanding | null = null;
+    for (const s of standings) {
+      if (s.name === athlete) continue;
+      const gap = Math.abs(row.effort - s.effort);
+      if (gap < bestGap) {
+        bestGap = gap;
+        bestRival = s;
+      }
+    }
+    if (bestRival) {
+      closestRival = {
+        name: bestRival.name,
+        gap: row.effort - bestRival.effort,
+        isAhead: row.effort >= bestRival.effort,
+      };
+    }
+  }
+
+  return {
+    year,
+    name: row.name,
+    team: row.team,
+    rank: row.rank,
+    totalAthletes: standings.length,
+    effort: row.effort,
+    distanceKm: row.distanceKm,
+    timeMin: row.timeMin,
+    elevationM: row.elevationM,
+    sessions: row.sessions,
+    activeDays: uniqueDays.size,
+    activeWeeks: uniqueWeeks.size,
+    teamSharePct: teamTotal > 0 ? (row.effort / teamTotal) * 100 : 0,
+    monthlyEffort,
+    weeklyEffort: weekArr.map((v) => Number(v.toFixed(2))),
+    signatureSport,
+    peakMonth,
+    favoriteDay,
+    closestRival,
+  };
+}
+
+export function formatPersonalShareSummary(w: PersonalWrapped): string {
+  const sWord = w.sessions === 1 ? "session" : "sessions";
+  const dWord = w.activeDays === 1 ? "active day" : "active days";
+  const wWord = w.activeWeeks === 1 ? "week" : "weeks";
+  const lines = [
+    `${w.year} Sleep Comp — ${w.name} (#${w.rank} of ${w.totalAthletes}, Team ${w.team})`,
+    `Effort: ${w.effort.toFixed(1)} (${w.teamSharePct.toFixed(1)}% of team)`,
+    `Distance: ${w.distanceKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`,
+    `Time: ${formatDuration(w.timeMin)}`,
+    `Elevation: ${Math.round(w.elevationM).toLocaleString("en-US")} m`,
+  ];
+  if (w.signatureSport) {
+    lines.push(`Top sport: ${w.signatureSport.type} (${Math.round(w.signatureSport.sharePct)}%)`);
+  }
+  if (w.peakMonth) {
+    lines.push(`Peak month: ${w.peakMonth.monthLabel} (${w.peakMonth.effort.toFixed(1)})`);
+  }
+  if (w.favoriteDay) {
+    const fdWord = w.favoriteDay.sessions === 1 ? "session" : "sessions";
+    lines.push(`Favorite day: ${w.favoriteDay.day} (${w.favoriteDay.sessions} ${fdWord})`);
+  }
+  if (w.closestRival) {
+    const sign = w.closestRival.gap >= 0 ? "+" : "-";
+    lines.push(`Closest rival: ${w.closestRival.name} (${sign}${Math.abs(w.closestRival.gap).toFixed(1)} effort)`);
+  }
+  lines.push(`${w.sessions} ${sWord}, ${w.activeDays} ${dWord}, ${w.activeWeeks}/52 ${wWord}!`);
+  return lines.join("\n");
+}
+
+export interface H2HMonthRecord {
+  month: string;
+  monthLabel: string;
+  a1Effort: number;
+  a2Effort: number;
+  winner: string;
+}
+
+export function computeH2HMonthlyRecord(
+  scopeActs: Activity[],
+  athlete1: string,
+  athlete2: string,
+): { months: H2HMonthRecord[]; wins1: number; wins2: number; ties: number } {
+  const byMonth = new Map<string, { a1: number; a2: number }>();
+  for (const a of scopeActs) {
+    if (a.name !== athlete1 && a.name !== athlete2) continue;
+    let entry = byMonth.get(a.month);
+    if (!entry) {
+      entry = { a1: 0, a2: 0 };
+      byMonth.set(a.month, entry);
+    }
+    if (a.name === athlete1) entry.a1 += a.effort;
+    if (a.name === athlete2) entry.a2 += a.effort;
+  }
+
+  let wins1 = 0;
+  let wins2 = 0;
+  let ties = 0;
+  const months: H2HMonthRecord[] = [];
+
+  for (const month of Array.from(byMonth.keys()).sort()) {
+    const { a1, a2 } = byMonth.get(month)!;
+    const monthNum = Number(month.split("-")[1]);
+    let winner = "Tie";
+    if (Math.abs(a1 - a2) < 0.05) {
+      ties++;
+    } else if (a1 > a2) {
+      winner = athlete1;
+      wins1++;
+    } else {
+      winner = athlete2;
+      wins2++;
+    }
+    months.push({
+      month,
+      monthLabel: formatMonthShort(monthNum),
+      a1Effort: a1,
+      a2Effort: a2,
+      winner,
+    });
+  }
+
+  return { months, wins1, wins2, ties };
+}
+
+export interface CumulativeRaceData {
+  dates: string[];
+  series: Record<string, number[]>;
+}
+
+export function computeCumulativeRace(
+  acts: Activity[],
+  groupKey: "team" | "name",
+  keys: string[],
+  startDate: string,
+  endDate: string,
+): CumulativeRaceData {
+  if (keys.length === 0 || startDate > endDate) return { dates: [], series: {} };
+
+  const daily = new Map<string, Map<string, number>>();
+  for (const k of keys) daily.set(k, new Map());
+
+  for (const a of acts) {
+    const k = a[groupKey];
+    const m = daily.get(k);
+    if (!m) continue;
+    m.set(a.dateStr, (m.get(a.dateStr) ?? 0) + a.effort);
+  }
+
+  const dates: string[] = [];
+  const series: Record<string, number[]> = {};
+  const running: Record<string, number> = {};
+  for (const k of keys) {
+    series[k] = [];
+    running[k] = 0;
+  }
+
+  const totalDays = Math.min(400, daysBetween(startDate, endDate));
+  for (let i = 0; i <= totalDays; i++) {
+    const d = addDays(startDate, i);
+    dates.push(d);
+    for (const k of keys) {
+      running[k] += daily.get(k)?.get(d) ?? 0;
+      series[k].push(Number(running[k].toFixed(2)));
+    }
+  }
+
+  return { dates, series };
+}
+
+export interface WinProbResult {
+  daysRemaining: number;
+  probabilities: Array<{ team: string; pct: number; currentEffort: number }>;
+  settled: boolean;
+}
+
+export function runMonteCarloWinProb(yearActs: Activity[], todayStr: string): WinProbResult {
+  const standings = computeTeamStandings(yearActs);
+  const daysRemaining = daysBetween(todayStr, COMPETITION_END);
+
+  if (standings.length === 0) {
+    return { daysRemaining, probabilities: [], settled: true };
+  }
+
+  if (daysRemaining <= 0 || standings.length === 1) {
+    return {
+      daysRemaining: Math.max(0, daysRemaining),
+      settled: true,
+      probabilities: standings.map((s, idx) => ({
+        team: s.team,
+        pct: idx === 0 ? 100 : 0,
+        currentEffort: s.effort,
+      })),
+    };
+  }
+
+  const teams = standings.map((s) => s.team);
+  const startDate = yearActs.reduce((min, a) => (a.dateStr < min ? a.dateStr : min), todayStr);
+  const lookbackDays = Math.max(1, Math.min(60, daysBetween(startDate, todayStr) + 1));
+  const poolStart = addDays(todayStr, -(lookbackDays - 1));
+
+  const pools: number[][] = teams.map(() => new Array<number>(lookbackDays).fill(0));
+  for (const a of yearActs) {
+    if (a.dateStr < poolStart || a.dateStr > todayStr) continue;
+    const tIdx = teams.indexOf(a.team);
+    const dIdx = daysBetween(poolStart, a.dateStr);
+    if (tIdx >= 0 && dIdx >= 0 && dIdx < lookbackDays) {
+      pools[tIdx][dIdx] += a.effort;
+    }
+  }
+
+  const wins = new Array<number>(teams.length).fill(0);
+  const baseTotals = standings.map((s) => s.effort);
+
+  for (let sim = 0; sim < N_SIMULATIONS; sim++) {
+    let bestIdx = 0;
+    let bestScore = -1;
+    for (let t = 0; t < teams.length; t++) {
+      let score = baseTotals[t];
+      const pool = pools[t];
+      for (let d = 0; d < daysRemaining; d++) {
+        score += pool[(Math.random() * lookbackDays) | 0];
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = t;
+      }
+    }
+    wins[bestIdx] += 1;
+  }
+
+  return {
+    daysRemaining,
+    settled: false,
+    probabilities: standings.map((s, idx) => ({
+      team: s.team,
+      pct: (wins[idx] / N_SIMULATIONS) * 100,
+      currentEffort: s.effort,
+    })),
+  };
+}
+
+export interface MonthlyWinnerRow {
+  month: string;
+  monthLabel: string;
+  winner: string;
+  team: string;
+  effort: number;
+}
+
+export function getMonthlyWinnerHistory(
+  acts: Activity[],
+  mode: "team" | "athlete",
+): MonthlyWinnerRow[] {
+  const byMonth = new Map<string, Map<string, { effort: number; team: string }>>();
+  for (const a of acts) {
+    let mm = byMonth.get(a.month);
+    if (!mm) {
+      mm = new Map();
+      byMonth.set(a.month, mm);
+    }
+    const key = mode === "team" ? a.team : a.name;
+    const prev = mm.get(key);
+    mm.set(key, { effort: (prev?.effort ?? 0) + a.effort, team: a.team });
+  }
+
+  const rows: MonthlyWinnerRow[] = [];
+  for (const month of Array.from(byMonth.keys()).sort().reverse()) {
+    const entries = Array.from(byMonth.get(month)!.entries()).sort((a, b) => b[1].effort - a[1].effort);
+    if (entries.length === 0) continue;
+    const [winner, data] = entries[0];
+    const [y, m] = month.split("-").map(Number);
+    rows.push({
+      month,
+      monthLabel: `${formatMonthShort(m)} ${y}`,
+      winner,
+      team: data.team,
+      effort: data.effort,
+    });
+  }
+  return rows;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Broadcast overhaul analytics                                               */
+/* -------------------------------------------------------------------------- */
+
+export interface TeamLeadSeries {
+  dates: string[];
+  srikarCum: number[];
+  raviCum: number[];
+  /** srikarCum - raviCum (positive = Srikar ahead, negative = Ravi ahead) */
+  diff: number[];
+  peakRaviLead: { dateStr: string; margin: number } | null;
+  peakSrikarLead: { dateStr: string; margin: number } | null;
+  /** Last date the cumulative lead switched to the eventual leader */
+  crossoverDate: string | null;
+}
+
+export function computeTeamLeadSeries(yearActs: Activity[]): TeamLeadSeries {
+  if (yearActs.length === 0) {
+    return {
+      dates: [],
+      srikarCum: [],
+      raviCum: [],
+      diff: [],
+      peakRaviLead: null,
+      peakSrikarLead: null,
+      crossoverDate: null,
+    };
+  }
+
+  let start = yearActs[0].dateStr;
+  let end = yearActs[0].dateStr;
+  const dailySrikar = new Map<string, number>();
+  const dailyRavi = new Map<string, number>();
+
+  for (const a of yearActs) {
+    if (a.dateStr < start) start = a.dateStr;
+    if (a.dateStr > end) end = a.dateStr;
+    if (a.team === "Srikar") dailySrikar.set(a.dateStr, (dailySrikar.get(a.dateStr) ?? 0) + a.effort);
+    else if (a.team === "Ravi") dailyRavi.set(a.dateStr, (dailyRavi.get(a.dateStr) ?? 0) + a.effort);
+  }
+
+  const dates: string[] = [];
+  const srikarCum: number[] = [];
+  const raviCum: number[] = [];
+  const diff: number[] = [];
+
+  let sRun = 0;
+  let rRun = 0;
+  let peakRaviLead: TeamLeadSeries["peakRaviLead"] = null;
+  let peakSrikarLead: TeamLeadSeries["peakSrikarLead"] = null;
+
+  const totalDays = Math.min(400, daysBetween(start, end));
+  for (let i = 0; i <= totalDays; i++) {
+    const d = addDays(start, i);
+    sRun += dailySrikar.get(d) ?? 0;
+    rRun += dailyRavi.get(d) ?? 0;
+    const delta = sRun - rRun;
+
+    dates.push(d);
+    srikarCum.push(Number(sRun.toFixed(2)));
+    raviCum.push(Number(rRun.toFixed(2)));
+    diff.push(Number(delta.toFixed(2)));
+
+    if (delta > 0 && (!peakSrikarLead || delta > peakSrikarLead.margin)) {
+      peakSrikarLead = { dateStr: d, margin: delta };
+    }
+    if (delta < 0 && (!peakRaviLead || Math.abs(delta) > peakRaviLead.margin)) {
+      peakRaviLead = { dateStr: d, margin: Math.abs(delta) };
+    }
+  }
+
+  const finalDiff = diff[diff.length - 1] ?? 0;
+  let crossoverDate: string | null = null;
+  if (Math.abs(finalDiff) > 0.05) {
+    const finalSign = finalDiff > 0 ? 1 : -1;
+    for (let i = diff.length - 1; i >= 1; i--) {
+      if (diff[i] * finalSign >= 0 && diff[i - 1] * finalSign < 0) {
+        crossoverDate = dates[i];
+        break;
+      }
+    }
+  }
+
+  return { dates, srikarCum, raviCum, diff, peakRaviLead, peakSrikarLead, crossoverDate };
+}
+
+export interface AthleteSparkRow extends AthleteStanding {
+  sparkline: number[];
+}
+
+export interface StandingsSnapshot {
+  teamStandings: TeamStanding[];
+  athleteStandings: AthleteSparkRow[];
+  monthWins: Record<string, number>;
+  totals: { distanceKm: number; timeMin: number; elevationM: number; sessions: number };
+}
+
+export function computeStandingsUpToMonth(
+  yearActs: Activity[],
+  maxMonthNum: number,
+  year: number,
+): StandingsSnapshot {
+  const scoped = yearActs.filter((a) => a.monthNum <= maxMonthNum);
+  const teamStandings = computeTeamStandings(scoped);
+  const baseAthletes = computeStandings(scoped);
+
+  const byAthleteMonth = new Map<string, number[]>();
+  let distanceKm = 0;
+  let timeMin = 0;
+  let elevationM = 0;
+
+  for (const a of scoped) {
+    distanceKm += a.distanceKm;
+    timeMin += a.timeMin;
+    elevationM += a.elevationM;
+    let arr = byAthleteMonth.get(a.name);
+    if (!arr) {
+      arr = new Array<number>(12).fill(0);
+      byAthleteMonth.set(a.name, arr);
+    }
+    arr[a.monthNum - 1] += a.effort;
+  }
+
+  const athleteStandings: AthleteSparkRow[] = baseAthletes.map((row) => ({
+    ...row,
+    sparkline: (byAthleteMonth.get(row.name) ?? new Array<number>(12).fill(0)).slice(0, maxMonthNum),
+  }));
+
+  const monthResults = computeMonthlyTeamResults(scoped, year);
+  const monthWins: Record<string, number> = {};
+  for (const m of monthResults) {
+    if (m.monthNum <= maxMonthNum && m.winner) {
+      monthWins[m.winner] = (monthWins[m.winner] ?? 0) + 1;
+    }
+  }
+
+  return {
+    teamStandings,
+    athleteStandings,
+    monthWins,
+    totals: { distanceKm, timeMin, elevationM, sessions: scoped.length },
+  };
+}
+
+export interface SeasonRecords {
+  biggestSession: Activity | null;
+  longestNonRun: Activity | null;
+  biggestClimb: Activity | null;
+  mostSessions: AthleteStanding | null;
+  longestDayStreak: { name: string; team: string; days: number } | null;
+  closestRivalry: { a1: AthleteStanding; a2: AthleteStanding; gap: number } | null;
+}
+
+export function computeSeasonRecords(yearActs: Activity[]): SeasonRecords {
+  if (yearActs.length === 0) {
+    return {
+      biggestSession: null,
+      longestNonRun: null,
+      biggestClimb: null,
+      mostSessions: null,
+      longestDayStreak: null,
+      closestRivalry: null,
+    };
+  }
+
+  let biggestSession: Activity = yearActs[0];
+  let longestNonRun: Activity | null = null;
+  let biggestClimb: Activity | null = null;
+  const datesByAthlete = new Map<string, { team: string; dates: string[] }>();
+
+  for (const a of yearActs) {
+    if (a.effort > biggestSession.effort) biggestSession = a;
+    if (a.type !== "Run" && a.distanceKm > 0) {
+      if (!longestNonRun || a.distanceKm > longestNonRun.distanceKm) longestNonRun = a;
+    }
+    if (a.elevationM > 0 && (!biggestClimb || a.elevationM > biggestClimb.elevationM)) {
+      biggestClimb = a;
+    }
+    let entry = datesByAthlete.get(a.name);
+    if (!entry) {
+      entry = { team: a.team, dates: [] };
+      datesByAthlete.set(a.name, entry);
+    }
+    entry.dates.push(a.dateStr);
+  }
+
+  const standings = computeStandings(yearActs);
+  let mostSessions: AthleteStanding | null = standings[0] ?? null;
+  for (const s of standings) {
+    if (mostSessions && s.sessions > mostSessions.sessions) mostSessions = s;
+  }
+
+  let longestDayStreak: SeasonRecords["longestDayStreak"] = null;
+  const latestDate = yearActs.reduce((m, a) => (a.dateStr > m ? a.dateStr : m), yearActs[0].dateStr);
+  for (const [name, info] of datesByAthlete.entries()) {
+    const st = computeStreaks(info.dates, latestDate);
+    if (!longestDayStreak || st.longestDayStreak > longestDayStreak.days) {
+      longestDayStreak = { name, team: info.team, days: st.longestDayStreak };
+    }
+  }
+
+  // Meaningful closest rivalry among active competitors (at least 10 sessions)
+  const qualified = standings.filter((s) => s.sessions >= 10);
+  let closestRivalry: SeasonRecords["closestRivalry"] = null;
+  for (let i = 0; i < qualified.length; i++) {
+    for (let j = i + 1; j < qualified.length; j++) {
+      const gap = Math.abs(qualified[i].effort - qualified[j].effort);
+      if (!closestRivalry || gap < closestRivalry.gap) {
+        closestRivalry = { a1: qualified[i], a2: qualified[j], gap };
+      }
+    }
+  }
+
+  return {
+    biggestSession,
+    longestNonRun,
+    biggestClimb,
+    mostSessions,
+    longestDayStreak,
+    closestRivalry,
+  };
+}
+
+export interface MonthDetail {
+  monthNum: number;
+  monthLabel: string;
+  teamTotals: Array<{ team: string; effort: number }>;
+  winner: string | null;
+  margin: number;
+  topAthletes: AthleteStanding[];
+  totalSessions: number;
+  totalKm: number;
+}
+
+export function computeMonthDetail(yearActs: Activity[], monthNum: number): MonthDetail {
+  const acts = yearActs.filter((a) => a.monthNum === monthNum);
+  const teamStandings = computeTeamStandings(acts);
+  const athletes = computeStandings(acts);
+  const teamTotals = teamStandings.map((t) => ({ team: t.team, effort: t.effort }));
+  const winner = teamTotals[0]?.team ?? null;
+  const margin = teamTotals.length >= 2 ? teamTotals[0].effort - teamTotals[1].effort : 0;
+  const totalKm = acts.reduce((s, a) => s + a.distanceKm, 0);
+
+  return {
+    monthNum,
+    monthLabel: formatMonthShort(monthNum),
+    teamTotals,
+    winner,
+    margin,
+    topAthletes: athletes.slice(0, 3),
+    totalSessions: acts.length,
+    totalKm,
+  };
+}
+
+export interface WeekdayStat {
+  day: string;
+  shortDay: string;
+  effort: number;
+  sessions: number;
+}
+
+export function computeWeekdayDistribution(acts: Activity[]): WeekdayStat[] {
+  const short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const stats = DAYS_OF_WEEK.map((day, idx) => ({
+    day,
+    shortDay: short[idx],
+    effort: 0,
+    sessions: 0,
+  }));
+  for (const a of acts) {
+    if (a.weekday >= 0 && a.weekday < 7) {
+      stats[a.weekday].effort += a.effort;
+      stats[a.weekday].sessions += 1;
+    }
+  }
+  return stats;
+}
+
+export interface H2HSportComparison {
+  sport: string;
+  a1Effort: number;
+  a2Effort: number;
+}
+
+export function computeH2HSportComparison(
+  acts: Activity[],
+  athlete1: string,
+  athlete2: string,
+): H2HSportComparison[] {
+  const map = new Map<string, { a1: number; a2: number }>();
+  for (const a of acts) {
+    if (a.effort <= 0) continue;
+    if (a.name !== athlete1 && a.name !== athlete2) continue;
+    const entry = map.get(a.type) ?? { a1: 0, a2: 0 };
+    if (a.name === athlete1) entry.a1 += a.effort;
+    else entry.a2 += a.effort;
+    map.set(a.type, entry);
+  }
+  return Array.from(map.entries())
+    .map(([sport, v]) => ({ sport, a1Effort: v.a1, a2Effort: v.a2 }))
+    .sort((a, b) => b.a1Effort + b.a2Effort - (a.a1Effort + a.a2Effort));
+}
+
+export interface AthleteDossier {
+  standing: AthleteStanding;
+  totalAthletes: number;
+  teamSharePct: number;
+  streaks: StreakInfo;
+  monthlyEffort: Array<{ monthLabel: string; effort: number }>;
+  sports: Array<{ type: string; effort: number; dist: number; sessions: number }>;
+  bestEffort: Activity;
+  longestSession: Activity;
+  mostElevation: Activity;
+  recent: Activity[];
+  closestRivalName: string | null;
+}
+
+export function computeAthleteDossier(
+  yearActs: Activity[],
+  athlete: string,
+  todayStr: string,
+): AthleteDossier | null {
+  const standings = computeStandings(yearActs);
+  const standing = standings.find((s) => s.name === athlete);
+  const acts = yearActs.filter((a) => a.name === athlete);
+  if (!standing || acts.length === 0) return null;
+
+  const teamTotal = standings
+    .filter((s) => s.team === standing.team)
+    .reduce((sum, s) => sum + s.effort, 0);
+
+  const monthArr = new Array<number>(12).fill(0);
+  const sportMap = new Map<string, { effort: number; dist: number; sessions: number }>();
+  let bestEffort = acts[0];
+  let longestSession = acts[0];
+  let mostElevation = acts[0];
+
+  for (const a of acts) {
+    monthArr[a.monthNum - 1] += a.effort;
+    const sp = sportMap.get(a.type) ?? { effort: 0, dist: 0, sessions: 0 };
+    sp.effort += a.effort;
+    sp.dist += a.distanceKm;
+    sp.sessions += 1;
+    sportMap.set(a.type, sp);
+
+    if (a.effort > bestEffort.effort) bestEffort = a;
+    if (a.distanceKm > longestSession.distanceKm) longestSession = a;
+    if (a.elevationM > mostElevation.elevationM) mostElevation = a;
+  }
+
+  let closestRivalName: string | null = null;
+  let minGap = Infinity;
+  for (const s of standings) {
+    if (s.name === athlete) continue;
+    const g = Math.abs(s.effort - standing.effort);
+    if (g < minGap) {
+      minGap = g;
+      closestRivalName = s.name;
+    }
+  }
+
+  const recent = [...acts]
+    .sort((a, b) => b.dateStr.localeCompare(a.dateStr))
+    .slice(0, 6);
+
+  return {
+    standing,
+    totalAthletes: standings.length,
+    teamSharePct: teamTotal > 0 ? (standing.effort / teamTotal) * 100 : 0,
+    streaks: computeStreaks(
+      acts.map((a) => a.dateStr),
+      todayStr,
+    ),
+    monthlyEffort: monthArr.map((effort, i) => ({ monthLabel: MONTH_SHORT[i], effort })),
+    sports: Array.from(sportMap.entries())
+      .map(([type, d]) => ({ type, ...d }))
+      .sort((a, b) => b.effort - a.effort || b.sessions - a.sessions),
+    bestEffort,
+    longestSession,
+    mostElevation,
+    recent,
+    closestRivalName,
+  };
+}
+
+/**
+ * Split a diverging numeric series into positive (>= 0) and negative (<= 0)
+ * coordinate arrays with exact linear zero-crossing points inserted so both
+ * area fills and line strokes meet cleanly at y = 0 with zero gap.
+ */
+export function splitDivergingSeries(values: number[]): {
+  pos: Array<[number, number | null]>;
+  neg: Array<[number, number | null]>;
+} {
+  const pos: Array<[number, number | null]> = [];
+  const neg: Array<[number, number | null]> = [];
+
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (i > 0) {
+      const prev = values[i - 1];
+      if ((prev < 0 && v > 0) || (prev > 0 && v < 0)) {
+        const t = -prev / (v - prev);
+        const crossX = Number((i - 1 + t).toFixed(4));
+        pos.push([crossX, 0]);
+        neg.push([crossX, 0]);
+      }
+    }
+    pos.push([i, v >= 0 ? v : null]);
+    neg.push([i, v <= 0 ? v : null]);
+  }
+
+  return { pos, neg };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 60fps Daily Replay Index & extended visualizations                         */
+/* -------------------------------------------------------------------------- */
+
+export interface DailyReplayAthlete {
+  name: string;
+  team: string;
+  effort: number;
+  distanceKm: number;
+  elevationM: number;
+  sessions: number;
+  rank: number;
+}
+
+export interface DailyReplayFrame {
+  dateStr: string;
+  monthNum: number;
+  srikarEffort: number;
+  raviEffort: number;
+  diff: number;
+  distanceKm: number;
+  timeMin: number;
+  elevationM: number;
+  sessions: number;
+  monthWinsSrikar: number;
+  monthWinsRavi: number;
+  topMover: { name: string; team: string; effort: number; type: string } | null;
+  athletes: DailyReplayAthlete[];
+}
+
+export interface DailyReplayRosterEntry {
+  name: string;
+  team: string;
+  monthlySpark: number[];
+}
+
+export interface DailyReplayIndex {
+  dates: string[];
+  frames: DailyReplayFrame[];
+  roster: DailyReplayRosterEntry[];
+  monthEndIndices: Array<{ monthNum: number; label: string; dayIdx: number }>;
+  monthStartIndices: Array<{ monthNum: number; label: string; dayIdx: number }>;
+  peakRaviLead: { dateStr: string; margin: number; dayIdx: number } | null;
+  peakSrikarLead: { dateStr: string; margin: number; dayIdx: number } | null;
+  crossoverIdx: number | null;
+  srikarCum: number[];
+  raviCum: number[];
+  diffSeries: number[];
+}
+
+export function computeDailyReplayIndex(yearActs: Activity[], _year: number): DailyReplayIndex {
+  if (yearActs.length === 0) {
+    return {
+      dates: [],
+      frames: [],
+      roster: [],
+      monthEndIndices: [],
+      monthStartIndices: [],
+      peakRaviLead: null,
+      peakSrikarLead: null,
+      crossoverIdx: null,
+      srikarCum: [],
+      raviCum: [],
+      diffSeries: [],
+    };
+  }
+
+  const start = COMPETITION_START;
+  const maxActDate = yearActs.reduce((m, a) => (a.dateStr > m ? a.dateStr : m), start);
+  const end = maxActDate < COMPETITION_END ? maxActDate : COMPETITION_END;
+
+  const finalStandings = computeStandings(yearActs);
+  const monthlySparkByAthlete = new Map<string, number[]>();
+  const actsByDate = new Map<string, Activity[]>();
+
+  for (const s of finalStandings) {
+    monthlySparkByAthlete.set(s.name, new Array<number>(12).fill(0));
+  }
+  for (const a of yearActs) {
+    const arr = monthlySparkByAthlete.get(a.name);
+    if (arr && a.monthNum >= 1 && a.monthNum <= 12) arr[a.monthNum - 1] += a.effort;
+    let bucket = actsByDate.get(a.dateStr);
+    if (!bucket) {
+      bucket = [];
+      actsByDate.set(a.dateStr, bucket);
+    }
+    bucket.push(a);
+  }
+
+  const roster: DailyReplayRosterEntry[] = finalStandings.map((s) => ({
+    name: s.name,
+    team: s.team,
+    monthlySpark: (monthlySparkByAthlete.get(s.name) ?? new Array<number>(12).fill(0)).map((v) =>
+      Number(v.toFixed(2)),
+    ),
+  }));
+
+  const runningByAthlete = new Map<
+    string,
+    { name: string; team: string; effort: number; distanceKm: number; elevationM: number; sessions: number }
+  >();
+  for (const r of roster) {
+    runningByAthlete.set(r.name, {
+      name: r.name,
+      team: r.team,
+      effort: 0,
+      distanceKm: 0,
+      elevationM: 0,
+      sessions: 0,
+    });
+  }
+
+  const monthTeamTotals = new Map<number, { srikar: number; ravi: number }>();
+  const dates: string[] = [];
+  const frames: DailyReplayFrame[] = [];
+  const srikarCum: number[] = [];
+  const raviCum: number[] = [];
+  const diffSeries: number[] = [];
+  const monthStartIndices: Array<{ monthNum: number; label: string; dayIdx: number }> = [];
+  const monthEndMap = new Map<number, number>();
+
+  let sRun = 0;
+  let rRun = 0;
+  let distRun = 0;
+  let timeRun = 0;
+  let elevRun = 0;
+  let sessRun = 0;
+  let peakRaviLead: DailyReplayIndex["peakRaviLead"] = null;
+  let peakSrikarLead: DailyReplayIndex["peakSrikarLead"] = null;
+
+  const totalDays = Math.min(400, Math.max(0, daysBetween(start, end)));
+  for (let i = 0; i <= totalDays; i++) {
+    const d = addDays(start, i);
+    const monthNum = Number(d.slice(5, 7));
+    const dayOfMonth = Number(d.slice(8, 10));
+
+    if (dayOfMonth === 1 || i === 0) {
+      if (!monthStartIndices.some((m) => m.monthNum === monthNum)) {
+        monthStartIndices.push({ monthNum, label: formatMonthShort(monthNum), dayIdx: i });
+      }
+    }
+    monthEndMap.set(monthNum, i);
+
+    const dayActs = actsByDate.get(d);
+    let topMover: DailyReplayFrame["topMover"] = null;
+
+    if (dayActs && dayActs.length > 0) {
+      const mTot = monthTeamTotals.get(monthNum) ?? { srikar: 0, ravi: 0 };
+      const dailyEffByAthlete = new Map<string, { effort: number; team: string; type: string }>();
+
+      for (const a of dayActs) {
+        if (a.team === "Srikar") {
+          sRun += a.effort;
+          mTot.srikar += a.effort;
+        } else if (a.team === "Ravi") {
+          rRun += a.effort;
+          mTot.ravi += a.effort;
+        }
+        distRun += a.distanceKm;
+        timeRun += a.timeMin;
+        elevRun += a.elevationM;
+        sessRun += 1;
+
+        const ath = runningByAthlete.get(a.name);
+        if (ath) {
+          ath.effort += a.effort;
+          ath.distanceKm += a.distanceKm;
+          ath.elevationM += a.elevationM;
+          ath.sessions += 1;
+        }
+
+        const prev = dailyEffByAthlete.get(a.name);
+        dailyEffByAthlete.set(a.name, {
+          effort: (prev?.effort ?? 0) + a.effort,
+          team: a.team,
+          type: prev ? prev.type : a.type,
+        });
+      }
+
+      monthTeamTotals.set(monthNum, mTot);
+
+      for (const [name, info] of dailyEffByAthlete.entries()) {
+        if (!topMover || info.effort > topMover.effort) {
+          topMover = { name, team: info.team, effort: Number(info.effort.toFixed(1)), type: info.type };
+        }
+      }
+    }
+
+    let monthWinsSrikar = 0;
+    let monthWinsRavi = 0;
+    for (const [m, tot] of monthTeamTotals.entries()) {
+      if (m > monthNum) continue;
+      if (tot.srikar === 0 && tot.ravi === 0) continue;
+      if (tot.srikar >= tot.ravi) monthWinsSrikar++;
+      else monthWinsRavi++;
+    }
+
+    const athletes: DailyReplayAthlete[] = Array.from(runningByAthlete.values())
+      .map((a) => ({
+        name: a.name,
+        team: a.team,
+        effort: Number(a.effort.toFixed(2)),
+        distanceKm: Number(a.distanceKm.toFixed(2)),
+        elevationM: a.elevationM,
+        sessions: a.sessions,
+        rank: 0,
+      }))
+      .sort((a, b) => b.effort - a.effort || b.distanceKm - a.distanceKm || a.name.localeCompare(b.name))
+      .map((a, idx) => ({ ...a, rank: idx + 1 }));
+
+    const delta = Number((sRun - rRun).toFixed(2));
+    const sVal = Number(sRun.toFixed(2));
+    const rVal = Number(rRun.toFixed(2));
+
+    dates.push(d);
+    srikarCum.push(sVal);
+    raviCum.push(rVal);
+    diffSeries.push(delta);
+
+    if (delta > 0 && (!peakSrikarLead || delta > peakSrikarLead.margin)) {
+      peakSrikarLead = { dateStr: d, margin: delta, dayIdx: i };
+    }
+    if (delta < 0 && (!peakRaviLead || Math.abs(delta) > peakRaviLead.margin)) {
+      peakRaviLead = { dateStr: d, margin: Math.abs(delta), dayIdx: i };
+    }
+
+    frames.push({
+      dateStr: d,
+      monthNum,
+      srikarEffort: sVal,
+      raviEffort: rVal,
+      diff: delta,
+      distanceKm: distRun,
+      timeMin: timeRun,
+      elevationM: elevRun,
+      sessions: sessRun,
+      monthWinsSrikar,
+      monthWinsRavi,
+      topMover,
+      athletes,
+    });
+  }
+
+  const finalDiff = diffSeries[diffSeries.length - 1] ?? 0;
+  let crossoverIdx: number | null = null;
+  if (Math.abs(finalDiff) > 0.05) {
+    const finalSign = finalDiff > 0 ? 1 : -1;
+    for (let i = diffSeries.length - 1; i >= 1; i--) {
+      if (diffSeries[i] * finalSign >= 0 && diffSeries[i - 1] * finalSign < 0) {
+        crossoverIdx = i;
+        break;
+      }
+    }
+  }
+
+  const monthEndIndices = Array.from(monthEndMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([monthNum, dayIdx]) => ({ monthNum, label: formatMonthShort(monthNum), dayIdx }));
+
+  return {
+    dates,
+    frames,
+    roster,
+    monthEndIndices,
+    monthStartIndices,
+    peakRaviLead,
+    peakSrikarLead,
+    crossoverIdx,
+    srikarCum,
+    raviCum,
+    diffSeries,
+  };
+}
+
+export function computeMilestoneCrossingDates(
+  yearActs: Activity[],
+  landmarks: DistanceLandmark[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (yearActs.length === 0) return out;
+
+  const sorted = [...yearActs].sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+  out.Auckland = sorted[0].dateStr;
+
+  const orderedLandmarks = [...landmarks].sort((a, b) => a.km - b.km);
+  let cumKm = 0;
+  let lmIdx = 0;
+
+  for (const act of sorted) {
+    cumKm += act.distanceKm;
+    while (lmIdx < orderedLandmarks.length && cumKm >= orderedLandmarks[lmIdx].km) {
+      const lm = orderedLandmarks[lmIdx];
+      if (!out[lm.name]) out[lm.name] = act.dateStr;
+      lmIdx++;
+    }
+    if (lmIdx >= orderedLandmarks.length) break;
+  }
+
+  return out;
+}
+
+export interface WeeklyTeamDayStat {
+  day: string;
+  shortDay: string;
+  srikarEffort: number;
+  raviEffort: number;
+  totalEffort: number;
+  srikarSessions: number;
+  raviSessions: number;
+  totalSessions: number;
+}
+
+export interface WeeklyTeamBreakdown {
+  days: WeeklyTeamDayStat[];
+  peakDay: WeeklyTeamDayStat;
+  weekendEffortPct: number;
+  weekendLeader: { team: string; margin: number };
+}
+
+export function computeWeeklyTeamBreakdown(acts: Activity[]): WeeklyTeamBreakdown {
+  const short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const days: WeeklyTeamDayStat[] = DAYS_OF_WEEK.map((day, idx) => ({
+    day,
+    shortDay: short[idx],
+    srikarEffort: 0,
+    raviEffort: 0,
+    totalEffort: 0,
+    srikarSessions: 0,
+    raviSessions: 0,
+    totalSessions: 0,
+  }));
+
+  for (const a of acts) {
+    if (a.weekday < 0 || a.weekday >= 7) continue;
+    const d = days[a.weekday];
+    d.totalEffort += a.effort;
+    d.totalSessions += 1;
+    if (a.team === "Srikar") {
+      d.srikarEffort += a.effort;
+      d.srikarSessions += 1;
+    } else if (a.team === "Ravi") {
+      d.raviEffort += a.effort;
+      d.raviSessions += 1;
+    }
+  }
+
+  let peakDay = days[0];
+  let totalEff = 0;
+  let wkndSrikar = 0;
+  let wkndRavi = 0;
+
+  for (let i = 0; i < days.length; i++) {
+    const d = days[i];
+    if (d.totalEffort > peakDay.totalEffort) peakDay = d;
+    totalEff += d.totalEffort;
+    if (i >= 5) {
+      wkndSrikar += d.srikarEffort;
+      wkndRavi += d.raviEffort;
+    }
+  }
+
+  const wkndTotal = wkndSrikar + wkndRavi;
+  const weekendEffortPct = totalEff > 0 ? (wkndTotal / totalEff) * 100 : 0;
+  const weekendLeader =
+    wkndSrikar >= wkndRavi
+      ? { team: "Srikar", margin: wkndSrikar - wkndRavi }
+      : { team: "Ravi", margin: wkndRavi - wkndSrikar };
+
+  return { days, peakDay, weekendEffortPct, weekendLeader };
+}
+
+export interface MatchupLeadStats {
+  peakA1Lead: { margin: number; dateStr: string } | null;
+  peakA2Lead: { margin: number; dateStr: string } | null;
+  leadChanges: number;
+}
+
+export function computeMatchupLeadStats(
+  dates: string[],
+  s1: number[],
+  s2: number[],
+): MatchupLeadStats {
+  let peakA1Lead: MatchupLeadStats["peakA1Lead"] = null;
+  let peakA2Lead: MatchupLeadStats["peakA2Lead"] = null;
+  let leadChanges = 0;
+  let prevSign = 0;
+
+  for (let i = 0; i < dates.length; i++) {
+    const delta = (s1[i] ?? 0) - (s2[i] ?? 0);
+    if (delta > 0.05 && (!peakA1Lead || delta > peakA1Lead.margin)) {
+      peakA1Lead = { margin: delta, dateStr: dates[i] };
+    } else if (delta < -0.05 && (!peakA2Lead || Math.abs(delta) > peakA2Lead.margin)) {
+      peakA2Lead = { margin: Math.abs(delta), dateStr: dates[i] };
+    }
+
+    const sign = delta > 0.05 ? 1 : delta < -0.05 ? -1 : 0;
+    if (sign !== 0) {
+      if (prevSign !== 0 && sign !== prevSign) leadChanges++;
+      prevSign = sign;
+    }
+  }
+
+  return { peakA1Lead, peakA2Lead, leadChanges };
+}
+

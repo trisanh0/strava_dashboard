@@ -1,0 +1,426 @@
+import { memo, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Card, SegmentedControl } from "./ui";
+import { COMPETITION_END, COMPETITION_START, getTeamColor } from "../lib/constants";
+import { type Activity, addDays, daysBetween, getIsoWeekday } from "../lib/data";
+import { formatDateDisplay, formatDuration, formatEffort, formatMonthShort } from "../lib/metrics";
+
+type MatrixMode = "balance" | "All" | "Srikar" | "Ravi";
+
+interface MatrixCell {
+  dateStr: string;
+  weekIdx: number;
+  weekday: number;
+  srikarEffort: number;
+  raviEffort: number;
+  totalEffort: number;
+  distanceKm: number;
+  sessions: Activity[];
+}
+
+interface ActivityMatrixProps {
+  yearActivities: Activity[];
+  todayStr: string;
+  isDark: boolean;
+  onOpenAthlete: (athlete: string) => void;
+}
+
+export const ActivityMatrix = memo(function ActivityMatrix({
+  yearActivities,
+  todayStr,
+  isDark,
+  onOpenAthlete,
+}: ActivityMatrixProps) {
+  const [mode, setMode] = useState<MatrixMode>("balance");
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+
+  const srikarColor = getTeamColor("Srikar", isDark);
+  const raviColor = getTeamColor("Ravi", isDark);
+
+  const matrix = useMemo(() => {
+    const byDate = new Map<
+      string,
+      { srikar: number; ravi: number; total: number; dist: number; sessions: Activity[] }
+    >();
+
+    for (const a of yearActivities) {
+      let bucket = byDate.get(a.dateStr);
+      if (!bucket) {
+        bucket = { srikar: 0, ravi: 0, total: 0, dist: 0, sessions: [] };
+        byDate.set(a.dateStr, bucket);
+      }
+      if (a.team === "Srikar") bucket.srikar += a.effort;
+      else if (a.team === "Ravi") bucket.ravi += a.effort;
+      bucket.total += a.effort;
+      bucket.dist += a.distanceKm;
+      bucket.sessions.push(a);
+    }
+
+    const latest = yearActivities.reduce(
+      (max, a) => (a.dateStr > max ? a.dateStr : max),
+      todayStr < COMPETITION_END ? todayStr : COMPETITION_END,
+    );
+    const gridEnd = latest > COMPETITION_START ? latest : COMPETITION_END;
+    const firstMonday = addDays(COMPETITION_START, -getIsoWeekday(COMPETITION_START));
+
+    const cells: MatrixCell[] = [];
+    const cellMap = new Map<string, MatrixCell>();
+    const monthLabels: Array<{ weekIdx: number; label: string }> = [];
+    const seenMonth = new Set<string>();
+
+    let maxTotal = 0;
+    let maxSrikar = 0;
+    let maxRavi = 0;
+    let maxMargin = 0;
+    let activeDays = 0;
+    let srikarDaysWon = 0;
+    let raviDaysWon = 0;
+    let peakDay: MatrixCell | null = null;
+
+    const totalSpan = Math.min(370, daysBetween(COMPETITION_START, gridEnd));
+    for (let i = 0; i <= totalSpan; i++) {
+      const d = addDays(COMPETITION_START, i);
+      const weekIdx = Math.floor(daysBetween(firstMonday, d) / 7);
+      const weekday = getIsoWeekday(d);
+      const info = byDate.get(d);
+
+      const sEff = info?.srikar ?? 0;
+      const rEff = info?.ravi ?? 0;
+      const tot = info?.total ?? 0;
+      const dist = info?.dist ?? 0;
+      const sessions = info
+        ? [...info.sessions].sort((a, b) => b.effort - a.effort)
+        : [];
+
+      if (tot > 0) activeDays++;
+      if (sEff > maxSrikar) maxSrikar = sEff;
+      if (rEff > maxRavi) maxRavi = rEff;
+      if (tot > maxTotal) maxTotal = tot;
+      const margin = Math.abs(sEff - rEff);
+      if (margin > maxMargin) maxMargin = margin;
+      if (sEff > rEff + 0.01) srikarDaysWon++;
+      else if (rEff > sEff + 0.01) raviDaysWon++;
+
+      const mKey = d.slice(0, 7);
+      if (!seenMonth.has(mKey)) {
+        seenMonth.add(mKey);
+        monthLabels.push({ weekIdx, label: formatMonthShort(Number(d.slice(5, 7))) });
+      }
+
+      const cell: MatrixCell = {
+        dateStr: d,
+        weekIdx,
+        weekday,
+        srikarEffort: sEff,
+        raviEffort: rEff,
+        totalEffort: tot,
+        distanceKm: dist,
+        sessions,
+      };
+      if (!peakDay || cell.totalEffort > peakDay.totalEffort) peakDay = cell;
+      cells.push(cell);
+      cellMap.set(d, cell);
+    }
+
+    const weeks = cells.length > 0 ? cells[cells.length - 1].weekIdx + 1 : 0;
+    const restDays = cells.length - activeDays;
+    return {
+      cells,
+      cellMap,
+      weeks,
+      monthLabels,
+      maxTotal: maxTotal || 1,
+      maxSrikar: maxSrikar || 1,
+      maxRavi: maxRavi || 1,
+      maxMargin: maxMargin || 1,
+      activeDays,
+      restDays,
+      srikarDaysWon,
+      raviDaysWon,
+      peakDay,
+    };
+  }, [yearActivities, todayStr]);
+
+  const emptyColor = isDark ? "#151a23" : "#edf0f5";
+  const orangeScale = isDark
+    ? ["#431407", "#9a3412", "#ea580c", "#fb923c"]
+    : ["#ffedd5", "#fdba74", "#f97316", "#c2410c"];
+  const blueScale = isDark
+    ? ["#172554", "#1d4ed8", "#3b82f6", "#60a5fa"]
+    : ["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"];
+  const allScale = isDark
+    ? ["#0c2d48", "#0369a1", "#0ea5e9", "#38bdf8"]
+    : ["#e0f2fe", "#7dd3fc", "#0284c7", "#075985"];
+
+  const stepIndex = (ratio: number): number =>
+    ratio < 0.18 ? 0 : ratio < 0.4 ? 1 : ratio < 0.68 ? 2 : 3;
+
+  const cellColor = (cell: MatrixCell): string => {
+    if (mode === "balance") {
+      if (cell.totalEffort <= 0) return emptyColor;
+      const diff = cell.srikarEffort - cell.raviEffort;
+      if (Math.abs(diff) < 0.01) return isDark ? "#475569" : "#94a3b8";
+      const ratio = Math.min(1, Math.abs(diff) / (matrix.maxMargin * 0.72));
+      return diff > 0 ? orangeScale[stepIndex(ratio)] : blueScale[stepIndex(ratio)];
+    }
+    if (mode === "Srikar") {
+      if (cell.srikarEffort <= 0) return emptyColor;
+      return orangeScale[stepIndex(cell.srikarEffort / (matrix.maxSrikar * 0.85))];
+    }
+    if (mode === "Ravi") {
+      if (cell.raviEffort <= 0) return emptyColor;
+      return blueScale[stepIndex(cell.raviEffort / (matrix.maxRavi * 0.85))];
+    }
+    if (cell.totalEffort <= 0) return emptyColor;
+    return allScale[stepIndex(cell.totalEffort / (matrix.maxTotal * 0.85))];
+  };
+
+  const inspectCell = selectedDate ? matrix.cellMap.get(selectedDate) ?? null : null;
+  const hoverCell = hoveredDate ? matrix.cellMap.get(hoveredDate) ?? null : null;
+
+  const stepDay = (delta: number) => {
+    if (!selectedDate) return;
+    const next = addDays(selectedDate, delta);
+    if (matrix.cellMap.has(next)) setSelectedDate(next);
+  };
+
+  const mutedText = isDark ? "#94a3b8" : "#64748b";
+  const strokeHover = isDark ? "#f3f5f8" : "#0d1117";
+
+  const step = 16;
+  const cellSize = 13;
+  const labelLeft = 30;
+  const labelTop = 18;
+  const vbW = labelLeft + matrix.weeks * step;
+  const vbH = labelTop + 7 * step;
+
+  const subtitle = hoverCell
+    ? mode === "balance"
+      ? `${formatDateDisplay(hoverCell.dateStr)} · Srikar ${formatEffort(hoverCell.srikarEffort)} vs Ravi ${formatEffort(hoverCell.raviEffort)}${hoverCell.totalEffort > 0 ? ` · ${hoverCell.sessions.length} ${hoverCell.sessions.length === 1 ? "session" : "sessions"}` : " · Rest day"}`
+      : `${formatDateDisplay(hoverCell.dateStr)} · ${formatEffort(mode === "Srikar" ? hoverCell.srikarEffort : mode === "Ravi" ? hoverCell.raviEffort : hoverCell.totalEffort)} effort · ${hoverCell.distanceKm.toFixed(1)} km`
+    : mode === "balance"
+      ? "Daily team lead. Click a day to see activities."
+      : "Click a day to see activities.";
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-[var(--text)]">Effort Heatmap</h2>
+          <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--text-muted)]">{subtitle}</p>
+        </div>
+        <SegmentedControl
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "balance", label: "Balance" },
+            { value: "All", label: "All" },
+            { value: "Srikar", label: "Srikar" },
+            { value: "Ravi", label: "Ravi" },
+          ]}
+        />
+      </div>
+
+      <div className="overflow-x-auto pb-1">
+        <svg
+          viewBox={`0 0 ${vbW} ${vbH}`}
+          className="block w-full min-w-[660px]"
+          onMouseLeave={() => setHoveredDate(null)}
+          role="img"
+          aria-label="Full-year daily activity matrix"
+        >
+          {matrix.monthLabels.map((ml) => (
+            <text
+              key={`${ml.weekIdx}-${ml.label}`}
+              x={labelLeft + ml.weekIdx * step}
+              y={12}
+              fontSize={9.5}
+              fill={mutedText}
+            >
+              {ml.label}
+            </text>
+          ))}
+          {[
+            { row: 0, label: "Mon" },
+            { row: 2, label: "Wed" },
+            { row: 4, label: "Fri" },
+          ].map((dl) => (
+            <text
+              key={dl.label}
+              x={labelLeft - 6}
+              y={labelTop + dl.row * step + cellSize * 0.78}
+              textAnchor="end"
+              fontSize={9}
+              fill={mutedText}
+            >
+              {dl.label}
+            </text>
+          ))}
+          {matrix.cells.map((c) => {
+            const isSelected = selectedDate === c.dateStr;
+            const isHovered = hoveredDate === c.dateStr;
+            return (
+              <rect
+                key={c.dateStr}
+                x={labelLeft + c.weekIdx * step}
+                y={labelTop + c.weekday * step}
+                width={cellSize}
+                height={cellSize}
+                rx={2.5}
+                fill={cellColor(c)}
+                stroke={isSelected || isHovered ? strokeHover : "none"}
+                strokeWidth={isSelected ? 1.8 : isHovered ? 1.2 : 0}
+                className="cursor-pointer transition-opacity"
+                onMouseEnter={() => setHoveredDate(c.dateStr)}
+                onClick={() =>
+                  setSelectedDate((cur) => (cur === c.dateStr ? null : c.dateStr))
+                }
+              />
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Footer summary + color legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5 text-[11px] tabular-nums text-[var(--text-muted)]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>
+            <strong className="text-[var(--text)]">{matrix.activeDays}</strong> active days
+          </span>
+          {mode === "balance" ? (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
+                Srikar won <strong className="text-[var(--text)]">{matrix.srikarDaysWon}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
+                Ravi won <strong className="text-[var(--text)]">{matrix.raviDaysWon}</strong>
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                <strong className="text-[var(--text)]">{matrix.restDays}</strong> rest days
+              </span>
+              {matrix.peakDay && (
+                <span>
+                  Peak:{" "}
+                  <strong className="text-[var(--text)]">
+                    {formatDateDisplay(matrix.peakDay.dateStr)} ({formatEffort(matrix.peakDay.totalEffort)})
+                  </strong>
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        {mode === "balance" ? (
+          <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-subtle)]">
+            <span>Ravi</span>
+            {[...blueScale].reverse().map((c, i) => (
+              <span key={`b-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
+            ))}
+            <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: emptyColor }} title="Even / No activity" />
+            {orangeScale.map((c, i) => (
+              <span key={`o-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
+            ))}
+            <span>Srikar</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-subtle)]">
+            <span>Less</span>
+            <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: emptyColor }} />
+            {(mode === "Srikar" ? orangeScale : mode === "Ravi" ? blueScale : allScale).map((c, i) => (
+              <span key={`s-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
+            ))}
+            <span>More</span>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Click-to-Inspect Day Panel */}
+      {inspectCell && (
+        <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="text-sm font-semibold text-[var(--text)]">
+                {formatDateDisplay(inspectCell.dateStr)}
+              </h3>
+              <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                Srikar {formatEffort(inspectCell.srikarEffort)} · Ravi {formatEffort(inspectCell.raviEffort)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => stepDay(-1)}
+                disabled={!matrix.cellMap.has(addDays(inspectCell.dateStr, -1))}
+                aria-label="Previous day"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => stepDay(1)}
+                disabled={!matrix.cellMap.has(addDays(inspectCell.dateStr, 1))}
+                aria-label="Next day"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(null)}
+                aria-label="Close day inspector"
+                className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {inspectCell.sessions.length === 0 ? (
+            <div className="py-4 text-center text-xs text-[var(--text-subtle)]">
+              No activities logged on this day.
+            </div>
+          ) : (
+            <div className="mt-2 max-h-56 divide-y divide-[var(--border)] overflow-y-auto">
+              {inspectCell.sessions.map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className="h-4 w-[3px] shrink-0 rounded-full"
+                      style={{ backgroundColor: getTeamColor(a.team, isDark) }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onOpenAthlete(a.name)}
+                      className="truncate font-semibold text-[var(--text)] hover:underline"
+                    >
+                      {a.name}
+                    </button>
+                    <span className="text-[var(--text-muted)]">{a.type}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 tabular-nums">
+                    <span className="hidden text-[var(--text-muted)] sm:inline">
+                      {a.distanceKm.toFixed(1)} km · {formatDuration(a.timeMin)}
+                    </span>
+                    <span className="font-mono-num font-semibold text-[var(--text)]">
+                      {a.effort.toFixed(1)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+});
