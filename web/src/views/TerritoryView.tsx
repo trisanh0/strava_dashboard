@@ -775,9 +775,6 @@ export function TerritoryView({
             Map
           </h1>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
-          <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
-            Backfill in progress. The last 27 routes from late December are not mapped yet.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
