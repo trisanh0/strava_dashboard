@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, Link2 } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, Link2 } from "lucide-react";
 import type * as echarts from "echarts";
 import { EChart, chartThemeColors } from "../components/EChart";
 import { JourneyMap } from "../components/JourneyMap";
 import { ScaleVisuals } from "../components/ScaleVisuals";
+import { SeasonSwingChart } from "../components/SeasonSwingChart";
 import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
 import { ATHLETE_PALETTE, AUCKLAND_COORDS, DISTANCE_LANDMARKS } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import {
+  computeDailyReplayIndex,
   computeMilestoneCrossingDates,
   computeMonthDetail,
   computeMonthlyRankHistory,
   computeMonthlyTeamResults,
   computePersonalWrapped,
+  computeSeasonRecords,
   computeStandings,
   computeTeamSportBreakdown,
   formatDateDisplay,
@@ -21,7 +24,13 @@ import {
   formatPersonalShareSummary,
   getDistanceJourneyMilestones,
 } from "../lib/metrics";
-import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
+import {
+  type SeasonConfig,
+  getTeamColor,
+  getTeamLabel,
+  getTeamShortLabel,
+  isTeamSeason,
+} from "../lib/seasons";
 
 interface ReplayViewProps {
   yearActivities: Activity[];
@@ -53,6 +62,7 @@ export function ReplayView({
   const [bumpFilter, setBumpFilter] = useState<string>("All");
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [leadMode, setLeadMode] = useState<"margin" | "totals">("margin");
 
   useEffect(() => {
     setBumpFilter("All");
@@ -60,7 +70,13 @@ export function ReplayView({
   }, [season.year]);
 
   const tc = chartThemeColors(isDark);
+  const hasTeams = isTeamSeason(season);
   const standings = useMemo(() => computeStandings(yearActivities), [yearActivities]);
+  const replayIndex = useMemo(
+    () => computeDailyReplayIndex(yearActivities, season),
+    [yearActivities, season],
+  );
+  const records = useMemo(() => computeSeasonRecords(yearActivities), [yearActivities]);
   const monthlyResults = useMemo(
     () => computeMonthlyTeamResults(yearActivities, year),
     [yearActivities, year],
@@ -441,11 +457,31 @@ export function ReplayView({
     3: "md:min-h-[132px]",
   };
 
+  const lastDayIdx = Math.max(0, replayIndex.dates.length - 1);
+  const frame = replayIndex.frames[lastDayIdx];
+  const teamAId = season.teams[0]?.id ?? "";
+  const teamBId = season.teams[1]?.id ?? "";
+  const teamALabel = teamAId ? getTeamLabel(teamAId, season) : "Team A";
+  const teamBLabel = teamBId ? getTeamLabel(teamBId, season) : "Team B";
+  const teamAShort = teamAId ? getTeamShortLabel(teamAId, season) : "Team A";
+  const teamBShort = teamBId ? getTeamShortLabel(teamBId, season) : "Team B";
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
+  const teamAPts = frame?.teamEffort[teamAId] ?? 0;
+  const teamBPts = frame?.teamEffort[teamBId] ?? 0;
+  const totalPts = teamAPts + teamBPts;
+  const teamAPct = totalPts > 0 ? (teamAPts / totalPts) * 100 : 50;
+  const leadTeamLabel = teamAPts >= teamBPts ? teamAShort : teamBShort;
+  const leadDiff = Math.abs(teamAPts - teamBPts);
+  const monthsElapsed = frame ? frame.monthNum : 12;
+  const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
+  const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
-          {year} Year in Review
+          {year} in Review
         </h1>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -473,7 +509,154 @@ export function ReplayView({
 
       {subview === "group" ? (
         <>
-          {/* Architectural Podium */}
+          {/* 1. Final Team Scoreboard */}
+          {hasTeams && (
+            <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
+              <div className="p-5 sm:p-7">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
+                    {year} Final Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+                  </div>
+                  <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
+                    {leadTeamLabel} +{formatEffort(leadDiff)} effort
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
+                      <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+                        {teamALabel}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                      {formatEffort(teamAPts)}
+                    </div>
+                    <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
+                      {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 text-right">
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+                        {teamBLabel}
+                      </span>
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
+                    </div>
+                    <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                      {formatEffort(teamBPts)}
+                    </div>
+                    <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
+                      {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                  <div
+                    className="h-full transition-[width] duration-300"
+                    style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
+                  />
+                  <div
+                    className="h-full transition-[width] duration-300"
+                    style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
+                  />
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-4">
+                  <div>
+                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                      Distance
+                    </div>
+                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
+                      {Math.round(frame?.distanceKm ?? 0).toLocaleString("en-US")} km
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                      Moving Time
+                    </div>
+                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
+                      {formatDuration(frame?.timeMin ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                      Elevation
+                    </div>
+                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
+                      {Math.round(frame?.elevationM ?? 0).toLocaleString("en-US")} m
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                      Sessions
+                    </div>
+                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
+                      {(frame?.sessions ?? 0).toLocaleString("en-US")}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* 2. Effort Race Swing Chart */}
+          {hasTeams && replayIndex.dates.length > 0 && (
+            <Card>
+              <div className="mb-2 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
+                  <SegmentedControl
+                    value={leadMode}
+                    onChange={setLeadMode}
+                    options={[
+                      { value: "margin", label: "Lead Margin" },
+                      { value: "totals", label: "Cumulative" },
+                    ]}
+                  />
+                </div>
+                <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+                  {peakBLead && (
+                    <span>
+                      Peak {teamBShort} lead:{" "}
+                      <strong className="text-[var(--text)]">
+                        +{formatEffort(peakBLead.margin)}
+                      </strong>{" "}
+                      ({formatDateDisplay(peakBLead.dateStr)})
+                    </span>
+                  )}
+                  {replayIndex.crossoverIdx !== null && (
+                    <span>
+                      Flipped:{" "}
+                      <strong className="text-[var(--text)]">
+                        {formatDateDisplay(replayIndex.dates[replayIndex.crossoverIdx])}
+                      </strong>
+                    </span>
+                  )}
+                  {peakALead && (
+                    <span>
+                      Peak {teamAShort} lead:{" "}
+                      <strong className="text-[var(--text)]">
+                        +{formatEffort(peakALead.margin)}
+                      </strong>
+                    </span>
+                  )}
+                </p>
+              </div>
+              <SeasonSwingChart
+                replayIndex={replayIndex}
+                season={season}
+                playDayIdx={lastDayIdx}
+                mode={leadMode}
+                isDark={isDark}
+              />
+            </Card>
+          )}
+
+          {/* 3. Architectural Podium */}
           <section className="space-y-4">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3 md:items-end">
               {podiumOrder.map((idx) => {
@@ -583,95 +766,126 @@ export function ReplayView({
             )}
           </section>
 
-          {/* In Context */}
-          <section className="space-y-4">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">In Context</h2>
-            <JourneyMap
-              milestones={journey}
-              isDark={isDark}
-              focusTarget={focusedStop}
-              onResetFocus={() => setFocusedStop(null)}
-            />
-
-            {/* Interactive 5-stop Route Milestone Bar */}
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    Distance Milestones
-                  </span>
-                  <span className="text-[11px] text-[var(--text-subtle)]">
-                    Click a stop to zoom
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="font-mono-num rounded bg-[var(--accent-sky)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-sky)]">
-                    {Math.round(totalKm).toLocaleString("en-US")} km
-                  </span>
-                  <span className="text-[var(--text-muted)]">
-                    {Math.min(100, pinPct).toFixed(1)}% to {routeStops[routeStops.length - 1]?.name}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${pinPct}%`,
-                    backgroundColor: isDark ? "#38bdf8" : "#0284c7",
-                  }}
-                />
-              </div>
-
-              <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-                {routeStops.map((stop) => {
-                  const reachedStop = totalKm >= stop.km;
-                  const crossDate = crossingDates[stop.name];
-                  const isFocused = focusedStop?.name === stop.name;
-                  return (
-                    <button
-                      key={stop.name}
-                      type="button"
-                      onClick={() =>
-                        setFocusedStop((cur) =>
-                          cur?.name === stop.name
-                            ? null
-                            : { name: stop.name, lon: stop.lon, lat: stop.lat },
-                        )
-                      }
-                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                        isFocused
-                          ? "border-[var(--accent-sky)] bg-[var(--surface-hover)]"
-                          : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${
-                            reachedStop ? "bg-[var(--accent-sky)]" : "bg-slate-500/50"
-                          }`}
-                        />
-                        <span className="truncate text-xs font-semibold text-[var(--text)]">
-                          {stop.name}
-                        </span>
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-[10.5px] text-[var(--text-subtle)]">
-                        {stop.km.toLocaleString("en-US")} km
-                        {crossDate
-                          ? ` · ${formatDateDisplay(crossDate).replace(/, \d{4}$/, "")}`
-                          : " · Ahead"}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+          {/* 4. Season Records */}
+          <Card className="space-y-3 p-4 sm:p-5">
+            <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+              Season Records
             </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {records.biggestSession && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(records.biggestSession!.name)}
+                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
+                    <span>Highest Effort</span>
+                    <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {formatEffort(records.biggestSession.effort)} eff
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                    {records.biggestSession.name} · {records.biggestSession.distanceKm.toFixed(1)} km {records.biggestSession.type}
+                  </div>
+                </button>
+              )}
 
-            <ScaleVisuals totalElevationM={totalElevationM} totalTimeMin={totalTimeMin} isDark={isDark} />
-          </section>
+              {records.longestNonRun && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(records.longestNonRun!.name)}
+                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
+                    <span>Longest {records.longestNonRun.type}</span>
+                    <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {Math.round(records.longestNonRun.distanceKm)} km
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                    {records.longestNonRun.name} · {formatDateDisplay(records.longestNonRun.dateStr)}
+                  </div>
+                </button>
+              )}
 
-          {/* Interactive Monthly Winners Breakdown */}
+              {records.biggestClimb && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(records.biggestClimb!.name)}
+                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
+                    <span>Most Elevation</span>
+                    <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                    {records.biggestClimb.name} · {records.biggestClimb.type}
+                  </div>
+                </button>
+              )}
+
+              {records.mostSessions && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(records.mostSessions!.name)}
+                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
+                    <span>Most Sessions</span>
+                    <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {records.mostSessions.sessions}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                    {records.mostSessions.name}
+                    {hasTeams ? ` · ${getTeamLabel(records.mostSessions.team, season)}` : ""}
+                  </div>
+                </button>
+              )}
+
+              {records.longestDayStreak && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(records.longestDayStreak!.name)}
+                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
+                    <span>Longest Streak</span>
+                    <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {records.longestDayStreak.days} days
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                    {records.longestDayStreak.name}
+                    {hasTeams ? ` · ${getTeamLabel(records.longestDayStreak.team, season)}` : ""}
+                  </div>
+                </button>
+              )}
+
+              {records.closestRivalry && (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left">
+                  <div className="text-[10.5px] text-[var(--text-subtle)]">
+                    Closest Finish
+                  </div>
+                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                    {formatEffort(records.closestRivalry.gap)} gap
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                    {records.closestRivalry.a1.name} vs {records.closestRivalry.a2.name}
+                  </div>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          {/* 5. Interactive Monthly Winners Breakdown */}
           <section className="space-y-4">
             <Card className="p-4 sm:p-5">
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -866,6 +1080,94 @@ export function ReplayView({
                 }}
               />
             </Card>
+          </section>
+
+          {/* 6. In Context (least importance, at bottom) */}
+          <section className="space-y-4">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">In Context</h2>
+            <JourneyMap
+              milestones={journey}
+              isDark={isDark}
+              focusTarget={focusedStop}
+              onResetFocus={() => setFocusedStop(null)}
+            />
+
+            {/* Interactive 5-stop Route Milestone Bar */}
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+                    Distance Milestones
+                  </span>
+                  <span className="text-[11px] text-[var(--text-subtle)]">
+                    Click a stop to zoom
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs tabular-nums">
+                  <span className="font-mono-num rounded bg-[var(--accent-sky)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-sky)]">
+                    {Math.round(totalKm).toLocaleString("en-US")} km
+                  </span>
+                  <span className="text-[var(--text-muted)]">
+                    {Math.min(100, pinPct).toFixed(1)}% to {routeStops[routeStops.length - 1]?.name}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${pinPct}%`,
+                    backgroundColor: isDark ? "#38bdf8" : "#0284c7",
+                  }}
+                />
+              </div>
+
+              <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                {routeStops.map((stop) => {
+                  const reachedStop = totalKm >= stop.km;
+                  const crossDate = crossingDates[stop.name];
+                  const isFocused = focusedStop?.name === stop.name;
+                  return (
+                    <button
+                      key={stop.name}
+                      type="button"
+                      onClick={() =>
+                        setFocusedStop((cur) =>
+                          cur?.name === stop.name
+                            ? null
+                            : { name: stop.name, lon: stop.lon, lat: stop.lat },
+                        )
+                      }
+                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                        isFocused
+                          ? "border-[var(--accent-sky)] bg-[var(--surface-hover)]"
+                          : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            reachedStop ? "bg-[var(--accent-sky)]" : "bg-slate-500/50"
+                          }`}
+                        />
+                        <span className="truncate text-xs font-semibold text-[var(--text)]">
+                          {stop.name}
+                        </span>
+                      </div>
+                      <div className="font-mono-num mt-0.5 text-[10.5px] text-[var(--text-subtle)]">
+                        {stop.km.toLocaleString("en-US")} km
+                        {crossDate
+                          ? ` · ${formatDateDisplay(crossDate).replace(/, \d{4}$/, "")}`
+                          : " · Ahead"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <ScaleVisuals totalElevationM={totalElevationM} totalTimeMin={totalTimeMin} isDark={isDark} />
           </section>
         </>
       ) : (

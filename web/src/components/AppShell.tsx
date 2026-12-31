@@ -8,8 +8,8 @@ export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
   { id: "home", label: "Home", shortLabel: "Home" },
   { id: "season", label: "Overview", shortLabel: "Overview" },
   { id: "territory", label: "Map", shortLabel: "Map" },
-  { id: "log", label: "Activities", shortLabel: "Log" },
   { id: "matchups", label: "Head-to-Head", shortLabel: "H2H" },
+  { id: "log", label: "Activities", shortLabel: "Log" },
   { id: "replay", label: `${REVIEW_SEASON_YEAR} in Review`, shortLabel: String(REVIEW_SEASON_YEAR) },
 ];
 
