@@ -1,3 +1,5 @@
+[![Strava Club Scraper](https://github.com/trisanh0/strava_dashboard/actions/workflows/strava-scraper.yml/badge.svg)](https://github.com/trisanh0/strava_dashboard/actions/workflows/strava-scraper.yml)
+
 # Sleep Comp Fitness Comp
 
 Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
