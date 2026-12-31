@@ -6,7 +6,7 @@ Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 
 - **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 30 minutes during NZ daytime and every 2 hours overnight to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, sync `3 m` RDP GPS polylines to Cloudflare D1 (`/api/routes/ingest`), and post team-colored Discord embeds with rendered dark-mode route mini-maps (`scraper/route_map.py`).
 - **Web App (`web/`, `wrangler.jsonc`, `db/`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev` with Home, Overview, Map (seasonal Territory + all-time Heatmap and Fog of World), Head-to-Head, Activities, and `2026 in Review` views. Proxies the published Google Sheet CSV via edge-cached `/api/sheet` and serves GPS routes from D1 via `/api/routes?year=YYYY|all`.
-- **Legacy Streamlit App (`streamlit_dashboard/`)**: Original Python dashboard running on Streamlit Community Cloud in parallel until retired.
+- **Archive**: Legacy 2026 Streamlit dashboard is preserved under git tag `archive/streamlit-2026`.
 
 ## Local Development
 

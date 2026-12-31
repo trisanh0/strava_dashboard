@@ -1,1 +1,0 @@
-"""Modular dashboard tab views."""
