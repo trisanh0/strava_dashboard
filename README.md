@@ -1,11 +1,11 @@
 # Sleep Comp Strava Dashboard
 
-Fitness competition tracker and dashboard for the 2026 Sleep Comp.
+Multi-season fitness competition tracker and dashboard for Sleep Comp.
 
 ## Architecture
 
-- **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 2 hours to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, and post Discord alerts.
-- **Web App (`web/`, `wrangler.jsonc`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev`. Serves static assets from `web/dist` and proxies the published Google Sheet CSV through an edge-cached `/api/sheet` Worker route with a bundled snapshot fallback.
+- **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 2 hours to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, sync `3 m` RDP GPS polylines to Cloudflare D1 (`/api/routes/ingest`), and post team-colored Discord embeds with rendered dark-mode route mini-maps (`scraper/route_map.py`).
+- **Web App (`web/`, `wrangler.jsonc`, `db/`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev` with Home, Overview, Year in Review, Head-to-Head, Map (Territory, Heatmap, Fog of World), and Activities views. Proxies the published Google Sheet CSV via edge-cached `/api/sheet` and serves GPS routes from D1 via `/api/routes?year=YYYY`.
 - **Legacy Streamlit App (`streamlit_dashboard/`)**: Original Python dashboard running on Streamlit Community Cloud in parallel until retired.
 
 ## Local Development
@@ -25,9 +25,11 @@ Fitness competition tracker and dashboard for the 2026 Sleep Comp.
 
 ## Configuration
 
-Team rosters, Discord IDs, and effort multipliers are maintained in `scraper/config.py` and `apps_script/config.js` (keep both in sync when rules or teams change).
+- **Shared season config (`seasons.json`)**: Repo-root `seasons.json` is the single source of truth for season dates, group distance goals, team IDs/labels/colors/rosters, sport multipliers, optional `timeBasedMultipliers`, and `paceRules` (`global` and `byAthlete`, with optional `maxEffortPerHour` cap). It is read directly by both `scraper/` and `web/`. Adding a new season entry automatically enables the header season switcher once `2+` seasons are configured.
+- **Discord metadata**: `DISCORD_IDS` and activity notification phrases live in `scraper/config.py`.
+- **Apps Script**: The active `apps_script/webhook.js` receiver only appends pre-computed rows sent by Python and does **not** read `apps_script/config.js` — roster, color, and multiplier updates require no manual Apps Script redeploy.
 
 ## Deployment
 
 - **Cloudflare Workers**: Auto-deploys on push to `main` using root `wrangler.jsonc` (build: `cd web && npm ci && npm run build`, deploy: `npx wrangler deploy`).
-- **GitHub Actions**: Runs `.github/workflows/strava-scraper.yml` every 2 hours (`0 */2 * * *`) using repository secrets (`STRAVA_SESSION_COOKIE`, `SHEET_WEBHOOK_URL`, `DISCORD_WEBHOOK_URL`, `WEBHOOK_SECRET_KEY`). Changes to `apps_script/*.js` must be pasted into the Google Sheet's Apps Script editor and redeployed manually.
+- **GitHub Actions**: Runs `.github/workflows/strava-scraper.yml` every 2 hours (`0 */2 * * *`) using repository secrets (`STRAVA_SESSION_COOKIE`, `SHEET_WEBHOOK_URL`, `DISCORD_WEBHOOK_URL`, `WEBHOOK_SECRET_KEY`, `ROUTES_INGEST_TOKEN`, and optional `ALERT_WEBHOOK_URL`) and variables (`STRAVA_CLUB_ID`, `ROUTES_INGEST_URL`). Only changes to `apps_script/webhook.js` itself require pasting into the Google Sheet's Apps Script editor and redeploying manually.
