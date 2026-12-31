@@ -130,7 +130,32 @@ export interface TerritoryState {
   maxVisits: number;
   routeCount: number;
   totalRouteDistanceKm: number;
+  filteredActivityCount: number;
+  dateRange: { start: string; end: string };
 }
+
+export interface MonthlyTerritoryRound {
+  month: string; // "2026-01" .. "2026-12"
+  shortLabel: string; // "Jan" .. "Dec"
+  activitiesCount: number;
+  srikarHexes: number;
+  raviHexes: number;
+  contestedHexes: number;
+  winner: "Srikar" | "Ravi" | "Tie" | null;
+}
+
+export interface MonthlyTerritorySummary {
+  rounds: MonthlyTerritoryRound[];
+  srikarMonths: number;
+  raviMonths: number;
+  tiedMonths: number;
+  latestActiveMonth: string | null;
+}
+
+const MONTH_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 const METERS_PER_DEG_LAT = 111320.0;
 
@@ -391,11 +416,128 @@ function buildFogMask(cells: string[]): GeoJSON.FeatureCollection<GeoJSON.Polygo
   };
 }
 
-const KNOWN_CLUSTERS: Array<{ label: string; lat: number; lon: number; radiusKm: number }> = [
-  { label: "Auckland", lat: -36.88, lon: 174.82, radiusKm: 35 },
-  { label: "Tauranga", lat: -37.6878, lon: 176.1651, radiusKm: 18 },
-  { label: "Sydney", lat: -33.8688, lon: 151.2093, radiusKm: 28 },
+const KNOWN_CLUSTERS: Array<{
+  label: string;
+  lat: number;
+  lon: number;
+  radiusKm: number;
+  trimPct: number;
+}> = [
+  { label: "Auckland", lat: -36.89, lon: 174.83, radiusKm: 22, trimPct: 0.04 },
+  { label: "Botany", lat: -36.938, lon: 174.91, radiusKm: 5.5, trimPct: 0.03 },
+  { label: "City", lat: -36.862, lon: 174.772, radiusKm: 5.5, trimPct: 0.03 },
+  { label: "Brisbane", lat: -27.58, lon: 153.04, radiusKm: 20, trimPct: 0.04 },
+  { label: "Tauranga", lat: -37.685, lon: 176.165, radiusKm: 12, trimPct: 0.04 },
+  { label: "Dunedin", lat: -45.87, lon: 170.5, radiusKm: 14, trimPct: 0.04 },
+  { label: "Sydney", lat: -33.8688, lon: 151.2093, radiusKm: 22, trimPct: 0.04 },
 ];
+
+export function computeMonthlyTerritoryRounds(
+  dataset: TerritoryDataset,
+  ownershipMode: "turf_visits" | "turf_koth",
+  res: TerritoryResolution = LOCKED_RESOLUTION,
+): MonthlyTerritorySummary {
+  const resKey = String(res);
+  const year = dataset.dateRange.start
+    ? Number(dataset.dateRange.start.slice(0, 4)) || COMPETITION_YEAR
+    : COMPETITION_YEAR;
+
+  const buckets = new Map<string, TerritoryActivity[]>();
+  for (const act of dataset.activities) {
+    const ym = act.dateStr.slice(0, 7);
+    let list = buckets.get(ym);
+    if (!list) {
+      list = [];
+      buckets.set(ym, list);
+    }
+    list.push(act);
+  }
+
+  const rounds: MonthlyTerritoryRound[] = [];
+  let srikarMonths = 0;
+  let raviMonths = 0;
+  let tiedMonths = 0;
+  let latestActiveMonth: string | null = null;
+
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${year}-${String(m).padStart(2, "0")}`;
+    const shortLabel = MONTH_SHORT[m - 1];
+    const list = buckets.get(ym) ?? [];
+    if (list.length === 0) {
+      rounds.push({
+        month: ym,
+        shortLabel,
+        activitiesCount: 0,
+        srikarHexes: 0,
+        raviHexes: 0,
+        contestedHexes: 0,
+        winner: null,
+      });
+      continue;
+    }
+
+    latestActiveMonth = ym;
+    const sorted = [...list].sort(
+      (a, b) =>
+        (a.startTs ?? 0) - (b.startTs ?? 0) ||
+        a.dateStr.localeCompare(b.dateStr) ||
+        a.id.localeCompare(b.id),
+    );
+
+    const cells = new Map<string, { s: number; r: number; lastTeam: string }>();
+    for (const act of sorted) {
+      const h3s = act.h3[resKey] ?? [];
+      for (const h3 of h3s) {
+        let c = cells.get(h3);
+        if (!c) {
+          c = { s: 0, r: 0, lastTeam: "" };
+          cells.set(h3, c);
+        }
+        if (act.team === "Srikar") c.s += 1;
+        else if (act.team === "Ravi") c.r += 1;
+        c.lastTeam = act.team;
+      }
+    }
+
+    let srikarHexes = 0;
+    let raviHexes = 0;
+    let contestedHexes = 0;
+    for (const c of cells.values()) {
+      if (ownershipMode === "turf_visits") {
+        if (c.s > c.r) srikarHexes += 1;
+        else if (c.r > c.s) raviHexes += 1;
+        else contestedHexes += 1;
+      } else {
+        if (c.lastTeam === "Srikar") srikarHexes += 1;
+        else if (c.lastTeam === "Ravi") raviHexes += 1;
+      }
+    }
+
+    const winner: "Srikar" | "Ravi" | "Tie" =
+      srikarHexes > raviHexes ? "Srikar" : raviHexes > srikarHexes ? "Ravi" : "Tie";
+    if (winner === "Srikar") srikarMonths += 1;
+    else if (winner === "Ravi") raviMonths += 1;
+    else tiedMonths += 1;
+
+    rounds.push({
+      month: ym,
+      shortLabel,
+      activitiesCount: list.length,
+      srikarHexes,
+      raviHexes,
+      contestedHexes,
+      winner,
+    });
+  }
+
+  return {
+    rounds,
+    srikarMonths,
+    raviMonths,
+    tiedMonths,
+    latestActiveMonth,
+  };
+}
 
 function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const meanLatRad = (((lat1 + lat2) / 2) * Math.PI) / 180;
@@ -468,18 +610,28 @@ export function computeTerritoryState(
   filterAthlete: string | null,
   res: TerritoryResolution = LOCKED_RESOLUTION,
   filterTeam: string | null = null,
+  monthFilter: string | null = null,
 ): TerritoryState {
   const resKey = String(res);
   const hasFilter = filterAthlete !== null || filterTeam !== null;
   const matchesFilter = (name: string, team: string) =>
     (filterAthlete === null || name === filterAthlete) &&
     (filterTeam === null || team === filterTeam);
-  const chronological = [...dataset.activities].sort(
+  const sourceActivities = monthFilter
+    ? dataset.activities.filter((a) => a.dateStr.startsWith(monthFilter))
+    : dataset.activities;
+  const chronological = [...sourceActivities].sort(
     (a, b) =>
       (a.startTs ?? 0) - (b.startTs ?? 0) ||
       a.dateStr.localeCompare(b.dateStr) ||
       a.id.localeCompare(b.id),
   );
+  let rangeStart = "";
+  let rangeEnd = "";
+  for (const act of chronological) {
+    if (!rangeStart || act.dateStr < rangeStart) rangeStart = act.dateStr;
+    if (!rangeEnd || act.dateStr > rangeEnd) rangeEnd = act.dateStr;
+  }
 
   const cellMap = new Map<string, CellAccumulator>();
   const explorerAgg = new Map<
@@ -714,37 +866,30 @@ export function computeTerritoryState(
     ];
 
     for (const def of KNOWN_CLUSTERS) {
-      let minLon = Infinity;
-      let maxLon = -Infinity;
-      let minLat = Infinity;
-      let maxLat = -Infinity;
-      let count = 0;
+      const cLats: number[] = [];
+      const cLons: number[] = [];
       for (let i = 0; i < lats.length; i++) {
         if (approxDistKm(lats[i], lons[i], def.lat, def.lon) <= def.radiusKm) {
-          if (lons[i] < minLon) minLon = lons[i];
-          if (lons[i] > maxLon) maxLon = lons[i];
-          if (lats[i] < minLat) minLat = lats[i];
-          if (lats[i] > maxLat) maxLat = lats[i];
-          count += 1;
+          cLats.push(lats[i]);
+          cLons.push(lons[i]);
         }
       }
-      if (count >= 3) {
+      if (cLats.length >= 3) {
+        cLats.sort((a, b) => a - b);
+        cLons.sort((a, b) => a - b);
+        const n = cLats.length;
+        const lo = n >= 12 ? Math.floor(n * def.trimPct) : 0;
+        const hi = n >= 12 ? Math.max(lo, n - 1 - lo) : n - 1;
         clusters.push({
           label: def.label,
           bounds: [
-            [minLon, minLat],
-            [maxLon, maxLat],
+            [cLons[lo], cLats[lo]],
+            [cLons[hi], cLats[hi]],
           ],
-          count,
+          count: n,
         });
       }
     }
-
-    clusters.sort((a, b) => {
-      if (a.label === "Auckland") return -1;
-      if (b.label === "Auckland") return 1;
-      return b.count - a.count;
-    });
 
     if (clusters.length > 0) {
       primaryBounds = clusters[0].bounds;
@@ -822,5 +967,7 @@ export function computeTerritoryState(
     maxVisits,
     routeCount: routeFeatures.length,
     totalRouteDistanceKm: Number(totalRouteDistanceKm.toFixed(1)),
+    filteredActivityCount: chronological.length,
+    dateRange: { start: rangeStart, end: rangeEnd },
   };
 }

@@ -9,7 +9,7 @@ export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
   { id: "season", label: "Overview", shortLabel: "Overview" },
   { id: "replay", label: "Year in Review", shortLabel: "Review" },
   { id: "matchups", label: "Head-to-Head", shortLabel: "H2H" },
-  { id: "territory", label: "Territory", shortLabel: "Map" },
+  { id: "territory", label: "Map", shortLabel: "Map" },
   { id: "log", label: "Activities", shortLabel: "Log" },
 ];
 
@@ -123,7 +123,7 @@ export function AppShell({
             <button
               type="button"
               onClick={onOpenIdentityPicker}
-              title={me ? `Signed in as ${me} — click to switch profile` : "Browsing as Guest — click to choose profile"}
+              title={me ? `Signed in as ${me}. Click to switch profile.` : "Browsing as Guest. Click to choose profile."}
               aria-label={me ? `Switch profile (current: ${me})` : "Choose profile (current: Guest)"}
               className="inline-flex h-8 max-w-[116px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] sm:max-w-[144px] sm:px-2.5"
             >

@@ -926,7 +926,7 @@ export function ReplayView({
                   </div>
                 </div>
                 <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Peak Month</div>
+                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Best Month</div>
                   <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--text)]">
                     {wrapped.peakMonth
                       ? `${wrapped.peakMonth.monthLabel} (${formatEffort(wrapped.peakMonth.effort)})`

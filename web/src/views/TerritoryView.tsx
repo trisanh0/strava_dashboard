@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { ArrowUpRight, Layers, LocateFixed, X } from "lucide-react";
+import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
+import { MapHelpModal } from "../components/MapHelpModal";
 import { Card, EmptyState, SegmentedControl } from "../components/ui";
-import { getTeamColor } from "../lib/constants";
+import { COMPETITION_YEAR, getTeamColor } from "../lib/constants";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
 import {
   LOCKED_RESOLUTION,
   type TerritoryDataset,
   type TerritoryMode,
+  computeMonthlyTerritoryRounds,
   computeTerritoryState,
   loadTerritoryData,
 } from "../lib/territory";
+
+type MapViewMode = "territory" | "heatmap" | "fog";
+type TerritoryRule = "turf_visits" | "turf_koth";
 
 interface TerritoryViewProps {
   isDark: boolean;
@@ -34,7 +39,11 @@ export function TerritoryView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<TerritoryMode>("turf_visits");
+  const [viewMode, setViewMode] = useState<MapViewMode>("territory");
+  const [territoryRule, setTerritoryRule] = useState<TerritoryRule>("turf_visits");
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const monthInitializedRef = useRef(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
   const [fogBasemap, setFogBasemap] = useState<"satellite" | "map">("satellite");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
@@ -43,6 +52,7 @@ export function TerritoryView({
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const activeMonthBtnRef = useRef<HTMLButtonElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fogDrawParamsRef = useRef<{
     enabled: boolean;
@@ -81,16 +91,58 @@ export function TerritoryView({
     };
   }, [refreshNonce]);
 
+  const datasetHasRoutes = useMemo(
+    () => Boolean(dataset?.activities.some((a) => a.coords && a.coords.length >= 2)),
+    [dataset],
+  );
+
+  const monthlySummary = useMemo(
+    () => (dataset ? computeMonthlyTerritoryRounds(dataset, territoryRule, LOCKED_RESOLUTION) : null),
+    [dataset, territoryRule],
+  );
+
+  // Default Territory view to the latest active month once dataset loads
+  useEffect(() => {
+    if (!monthlySummary || monthInitializedRef.current) return;
+    monthInitializedRef.current = true;
+    setSelectedMonth(monthlySummary.latestActiveMonth);
+  }, [monthlySummary]);
+
+  // Keep the active month pill scrolled into view on narrow screens
+  useEffect(() => {
+    if (viewMode === "territory" && selectedMonth && activeMonthBtnRef.current) {
+      activeMonthBtnRef.current.scrollIntoView({
+        inline: "nearest",
+        block: "nearest",
+      });
+    }
+  }, [viewMode, selectedMonth]);
+
+  const effectiveMode: TerritoryMode =
+    viewMode === "heatmap" && datasetHasRoutes
+      ? "heatmap"
+      : viewMode === "fog"
+        ? "fog"
+        : territoryRule;
+
+  const activeMonthFilter = viewMode === "territory" ? selectedMonth : null;
+
   const state = useMemo(
     () =>
       dataset
-        ? computeTerritoryState(dataset, mode, filterAthlete, LOCKED_RESOLUTION, filterTeam)
+        ? computeTerritoryState(
+            dataset,
+            effectiveMode,
+            filterAthlete,
+            LOCKED_RESOLUTION,
+            filterTeam,
+            activeMonthFilter,
+          )
         : null,
-    [dataset, mode, filterAthlete, filterTeam],
+    [dataset, effectiveMode, filterAthlete, filterTeam, activeMonthFilter],
   );
 
-  const hasRoutes = (state?.routeCount ?? 0) > 0;
-  const effectiveMode: TerritoryMode = mode === "heatmap" && !hasRoutes ? "turf_visits" : mode;
+  const hasRoutes = datasetHasRoutes;
 
   const srikarColor = getTeamColor("Srikar", isDark);
   const raviColor = getTeamColor("Ravi", isDark);
@@ -534,7 +586,7 @@ export function TerritoryView({
   // Update GeoJSON sources, layer visibility, and smooth canvas fog params whenever data/mode changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !state) return;
+    if (!map || !mapReady || !state || !map.isStyleLoaded()) return;
 
     const hexSrc = map.getSource("territory-hexes") as maplibregl.GeoJSONSource | undefined;
     const routesSrc = map.getSource("territory-routes") as maplibregl.GeoJSONSource | undefined;
@@ -585,7 +637,7 @@ export function TerritoryView({
   // Update Heatmap route palette when switching between Teams and Everyone
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady) return;
+    if (!map || !mapReady || !map.isStyleLoaded()) return;
     if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
 
     if (heatmapColorMode === "everyone") {
@@ -662,7 +714,7 @@ export function TerritoryView({
   if (loading) {
     return (
       <div className="flex min-h-[360px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
-        Loading territory map...
+        Loading map...
       </div>
     );
   }
@@ -670,15 +722,22 @@ export function TerritoryView({
   if (error || !dataset || !state) {
     return (
       <EmptyState
-        message={
-          error ??
-          "GPS routes are still being pulled — Territory map will go live once the 2026 backfill is ready."
-        }
+        message={error ?? "No GPS route data is available yet."}
       />
     );
   }
 
   const { totals, explorers, recentEvents, clusters } = state;
+  const datasetYear = dataset.dateRange.start
+    ? Number(dataset.dateRange.start.slice(0, 4)) || COMPETITION_YEAR
+    : COMPETITION_YEAR;
+  const activeRound =
+    activeMonthFilter && monthlySummary
+      ? monthlySummary.rounds.find((r) => r.month === activeMonthFilter) ?? null
+      : null;
+  const periodLabel = activeRound
+    ? `${activeRound.shortLabel} ${datasetYear}`
+    : `All ${datasetYear}`;
   const meExplorer = me ? explorers.find((e) => e.name === me) ?? null : null;
   const hasMyTeam = Boolean(myTeam && explorers.some((e) => e.team === myTeam));
   const quickScope: "all" | "team" | "me" =
@@ -696,17 +755,16 @@ export function TerritoryView({
     1,
   );
 
-  const modeOptions: Array<{ value: TerritoryMode; label: string }> = [
-    { value: "turf_visits", label: "Turf War" },
-    { value: "turf_koth", label: "King of the Hill" },
-    ...(hasRoutes ? [{ value: "heatmap" as const, label: "Heatmap" }] : []),
+  const modeOptions: Array<{ value: MapViewMode; label: string }> = [
+    { value: "territory", label: "Territory" },
+    ...(datasetHasRoutes ? [{ value: "heatmap" as const, label: "Heatmap" }] : []),
     { value: "fog", label: "Fog of World" },
   ];
 
   const subtitle =
-    dataset.sourceKind === "routes"
-      ? `${dataset.gpsActivities} GPS activities (${formatDateDisplay(dataset.dateRange.start)} – ${formatDateDisplay(dataset.dateRange.end)}) · Res 9 hexes & ${dataset.epsilonM ?? 3} m polylines`
-      : `${dataset.gpsActivities} recent GPS activities (${formatDateDisplay(dataset.dateRange.start)} – ${formatDateDisplay(dataset.dateRange.end)}) · Res 9 hex sample`;
+    viewMode === "territory" && activeMonthFilter && state.dateRange.start
+      ? `${state.filteredActivityCount.toLocaleString("en-US")} GPS routes · ${periodLabel}`
+      : `${dataset.gpsActivities.toLocaleString("en-US")} GPS routes · ${formatDateDisplay(dataset.dateRange.start)} to ${formatDateDisplay(dataset.dateRange.end)}`;
 
   return (
     <div className="space-y-5">
@@ -714,19 +772,30 @@ export function TerritoryView({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
-            Territory
+            Map
           </h1>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
           <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
-            GPS routes are still being backfilled — not all 2026 activities are mapped yet.
+            Backfill in progress. The last 27 routes from late December are not mapped yet.
           </p>
         </div>
 
-        <SegmentedControl
-          value={effectiveMode}
-          onChange={(m) => setMode(m)}
-          options={modeOptions}
-        />
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            value={viewMode === "heatmap" && !datasetHasRoutes ? "territory" : viewMode}
+            onChange={(m) => setViewMode(m)}
+            options={modeOptions}
+          />
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-label="How the map works"
+            title="How the map works"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+          >
+            <HelpCircle className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Scoreboard Strip */}
@@ -743,7 +812,7 @@ export function TerritoryView({
             </div>
             <div>
               <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Unique Hexes
+                Hexes
               </div>
               <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
                 {totals.totalHexes.toLocaleString("en-US")}
@@ -751,7 +820,7 @@ export function TerritoryView({
             </div>
             <div>
               <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                GPS Sessions
+                GPS Routes
               </div>
               <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
                 {dataset.gpsActivities}
@@ -759,7 +828,7 @@ export function TerritoryView({
             </div>
             <div>
               <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Top Explorer
+                Most Hexes
               </div>
               <div className="mt-0.5 text-2xl font-bold text-[var(--text)]">
                 {explorers[0]?.name ?? "-"}
@@ -805,61 +874,144 @@ export function TerritoryView({
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 items-end gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
-                  Team Srikar
-                </div>
-                <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                  {totals.srikarHexes}
-                  <span className="ml-1.5 text-xs font-medium text-[var(--text-muted)]">
-                    {hexWord(totals.srikarHexes)} · {totals.srikarKm2.toFixed(1)} km²
+          <div className="space-y-4">
+            {/* Monthly rounds scoreboard + pill strip */}
+            {monthlySummary && (
+              <div className="space-y-2.5 border-b border-[var(--border)] pb-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
+                    Monthly Rounds
                   </span>
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums text-[var(--text)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
+                      Srikar {monthlySummary.srikarMonths}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
+                      Ravi {monthlySummary.raviMonths}
+                    </span>
+                    {monthlySummary.tiedMonths > 0 && (
+                      <span className="text-[var(--text-muted)]">
+                        {monthlySummary.tiedMonths} tied
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonth(null)}
+                    className={`shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      selectedMonth === null
+                        ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
+                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    All {datasetYear}
+                  </button>
+                  {monthlySummary.rounds.map((round) => {
+                    const active = selectedMonth === round.month;
+                    const disabled = round.activitiesCount === 0;
+                    const dotColor =
+                      round.winner === "Srikar"
+                        ? srikarColor
+                        : round.winner === "Ravi"
+                          ? raviColor
+                          : contestedColor;
+                    return (
+                      <button
+                        key={round.month}
+                        ref={active ? activeMonthBtnRef : null}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setSelectedMonth(round.month)}
+                        title={
+                          disabled
+                            ? `${round.shortLabel}: no routes`
+                            : `${round.shortLabel}: Srikar ${round.srikarHexes} vs Ravi ${round.raviHexes}`
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                          disabled
+                            ? "cursor-not-allowed border-transparent text-[var(--text-subtle)] opacity-45"
+                            : active
+                              ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
+                              : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        {round.winner !== null && (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                        )}
+                        {round.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Selected round / All year hex control bar */}
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 items-end gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
+                    Team Srikar
+                  </div>
+                  <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
+                    {totals.srikarHexes}
+                    <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
+                      {hexWord(totals.srikarHexes)} · {totals.srikarKm2.toFixed(1)} km²
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-center">
+                  <div className="font-mono-num whitespace-nowrap text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                    <span className="hidden sm:inline">{periodLabel} · </span>
+                    {effectiveMode === "turf_visits" ? "Contested" : "Total"}
+                  </div>
+                  <div className="mt-0.5 font-mono-num text-sm font-semibold text-[var(--text-muted)]">
+                    {effectiveMode === "turf_visits"
+                      ? `${totals.contestedHexes} ${hexWord(totals.contestedHexes)}`
+                      : `${totals.totalHexes} ${hexWord(totals.totalHexes)}`}
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <div className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
+                    Team Ravi
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
+                  </div>
+                  <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
+                    {totals.raviHexes}
+                    <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
+                      {hexWord(totals.raviHexes)} · {totals.raviKm2.toFixed(1)} km²
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div className="text-center">
-                <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  {effectiveMode === "turf_visits" ? "Contested" : "Total"}
-                </div>
-                <div className="mt-0.5 font-mono-num text-sm font-semibold text-[var(--text-muted)]">
-                  {effectiveMode === "turf_visits"
-                    ? `${totals.contestedHexes} ${hexWord(totals.contestedHexes)}`
-                    : `${totals.totalHexes} ${hexWord(totals.totalHexes)}`}
-                </div>
-              </div>
-
-              <div className="text-right">
-                <div className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                  Team Ravi
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
-                </div>
-                <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                  {totals.raviHexes}
-                  <span className="ml-1.5 text-xs font-medium text-[var(--text-muted)]">
-                    {hexWord(totals.raviHexes)} · {totals.raviKm2.toFixed(1)} km²
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-              <div
-                className="h-full transition-[width] duration-300"
-                style={{ width: `${sPct}%`, backgroundColor: srikarColor }}
-              />
-              {effectiveMode === "turf_visits" && cPct > 0 && (
+              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                 <div
                   className="h-full transition-[width] duration-300"
-                  style={{ width: `${cPct}%`, backgroundColor: contestedColor }}
+                  style={{ width: `${sPct}%`, backgroundColor: srikarColor }}
                 />
-              )}
-              <div
-                className="h-full transition-[width] duration-300"
-                style={{ width: `${rPct}%`, backgroundColor: raviColor }}
-              />
+                {effectiveMode === "turf_visits" && cPct > 0 && (
+                  <div
+                    className="h-full transition-[width] duration-300"
+                    style={{ width: `${cPct}%`, backgroundColor: contestedColor }}
+                  />
+                )}
+                <div
+                  className="h-full transition-[width] duration-300"
+                  style={{ width: `${rPct}%`, backgroundColor: raviColor }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -869,14 +1021,16 @@ export function TerritoryView({
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-            <Layers className="h-3.5 w-3.5 text-[var(--text-subtle)]" />
-            <span>
-              {effectiveMode === "heatmap"
-                ? `Street-level route heatmap · ${dataset.epsilonM ?? 3} m polylines`
-                : effectiveMode === "fog" && hasRoutes
-                  ? "Smooth path fog · ~55 m cleared corridor"
-                  : "Res 9 (~174 m hex edge)"}
-            </span>
+            {viewMode === "territory" && (
+              <SegmentedControl
+                value={territoryRule}
+                onChange={(v) => setTerritoryRule(v)}
+                options={[
+                  { value: "turf_visits", label: "Most visits" },
+                  { value: "turf_koth", label: "Last visit" },
+                ]}
+              />
+            )}
             {effectiveMode === "heatmap" && (
               <SegmentedControl
                 value={heatmapColorMode}
@@ -920,11 +1074,6 @@ export function TerritoryView({
                 ]}
               />
             )}
-            {meExplorer && (
-              <span className="font-mono-num hidden rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--text-muted)] md:inline-block">
-                You: {meExplorer.uniqueHexes} {hexWord(meExplorer.uniqueHexes)} · {meExplorer.activitiesCount} routes
-              </span>
-            )}
             {filterAthlete && filterAthlete !== me && (
               <button
                 type="button"
@@ -937,18 +1086,30 @@ export function TerritoryView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {clusters.map((cluster, idx) => (
-              <button
-                key={cluster.label}
-                type="button"
-                onClick={() => flyToBounds(cluster.bounds)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-              >
-                {idx === 0 && <LocateFixed className="h-3 w-3" />}
-                {cluster.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5">
+            {clusters.length > 0 && (
+              <div className="relative inline-flex items-center">
+                <LocateFixed className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--text-subtle)]" />
+                <select
+                  aria-label="Jump to area"
+                  value=""
+                  onChange={(e) => {
+                    const target = clusters.find((c) => c.label === e.target.value);
+                    if (target) flyToBounds(target.bounds);
+                  }}
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] py-1 pl-6 pr-2 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus:outline-none"
+                >
+                  <option value="" disabled>
+                    Jump to area
+                  </option>
+                  {clusters.map((cluster) => (
+                    <option key={cluster.label} value={cluster.label}>
+                      {cluster.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => flyToBounds(state.allBounds)}
@@ -963,17 +1124,17 @@ export function TerritoryView({
           <div ref={mapContainerRef} className="h-full w-full" />
 
           {/* Legend overlay */}
-          <div className="pointer-events-none absolute left-3 top-3 z-10 flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
             {effectiveMode === "fog" ? (
               hasRoutes ? (
                 <>
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm border border-[var(--border-strong)] bg-transparent" />
-                    Cleared trails
+                    Cleared
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
-                    Unexplored fog
+                    Unexplored
                   </span>
                 </>
               ) : (
@@ -983,11 +1144,11 @@ export function TerritoryView({
                       className="h-2.5 w-2.5 rounded-sm border"
                       style={{ borderColor: fogEdgeColor, backgroundColor: "transparent" }}
                     />
-                    Cleared terrain
+                    Cleared
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
-                    Unexplored fog
+                    Unexplored
                   </span>
                 </>
               )
@@ -1001,7 +1162,7 @@ export function TerritoryView({
                     />
                     All routes
                   </span>
-                  <span className="text-[var(--text-subtle)]">Brighter = more overlap</span>
+                  <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
                 </>
               ) : (
                 <>
@@ -1013,7 +1174,7 @@ export function TerritoryView({
                     <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: raviColor }} />
                     Ravi
                   </span>
-                  <span className="text-[var(--text-subtle)]">Brighter = more overlap</span>
+                  <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
                 </>
               )
             ) : (
@@ -1061,7 +1222,7 @@ export function TerritoryView({
       <div className="grid gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-7">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--text)]">Territory Standings</h2>
+            <h2 className="text-sm font-semibold text-[var(--text)]">Standings</h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
               Click a row to filter map
             </span>
@@ -1195,6 +1356,8 @@ export function TerritoryView({
           </div>
         </Card>
       </div>
+
+      <MapHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

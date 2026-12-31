@@ -471,7 +471,7 @@ export function HomeView({
                     type="button"
                     onClick={() => onNavigateTab("territory")}
                     className="block w-full text-left focus:outline-none"
-                    aria-label={`Open ${route.title || act.type} on Territory map`}
+                    aria-label={`Open ${route.title || act.type} on Map`}
                   >
                     <RouteMiniMap poly={route.poly} color={myTeamColor} isDark={isDark} height={128} />
                   </button>
@@ -523,7 +523,7 @@ export function HomeView({
                   onClick={() => onNavigateTab("territory")}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
                 >
-                  Territory
+                  Map
                   <ArrowRight className="h-3 w-3" />
                 </button>
               </div>

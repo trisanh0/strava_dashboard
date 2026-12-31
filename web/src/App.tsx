@@ -47,7 +47,8 @@ function parseHash(): Partial<RouteState> {
   const raw = window.location.hash.replace(/^#/, "");
   if (!raw) return {};
   const parts = raw.split("/").map((p) => decodeURIComponent(p));
-  const tabId = parts[0] as TabId;
+  const rawTab = parts[0] === "map" ? "territory" : parts[0];
+  const tabId = rawTab as TabId;
   if (!TABS.some((t) => t.id === tabId)) return {};
 
   if (tabId === "replay" && parts[1]) {
