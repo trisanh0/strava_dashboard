@@ -37,6 +37,11 @@ def get_season_config(year: Optional[int] = None) -> Dict[str, Any]:
         return SEASONS[DEFAULT_SEASON_YEAR]
     return SEASONS[max(SEASONS.keys())]
 
+
+def is_team_season(year: Optional[int] = None) -> bool:
+    """Returns True when the season has 2+ configured teams."""
+    return len(get_season_config(year).get("teams") or []) >= 2
+
 # Strava Config
 STRAVA_CLUB_ID = os.getenv("STRAVA_CLUB_ID") or "1346373"
 STRAVA_SESSION_COOKIE = os.getenv("STRAVA_SESSION_COOKIE", "")

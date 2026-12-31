@@ -97,8 +97,8 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
               Heatmap
             </h3>
             <p>
-              Shows every GPS route drawn on the street map. Brighter lines show paths used more
-              often. Switch between team colours or everyone together.
+              Shows every GPS route logged across all seasons on the street map. Brighter lines
+              show paths used more often.
             </p>
           </section>
 
@@ -107,8 +107,8 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
               Fog of World
             </h3>
             <p>
-              Covers the map in fog and clears a path along every GPS route. Switch between
-              satellite imagery and the standard map.
+              Covers the map in fog and clears a path along every GPS route across all seasons.
+              Switch between satellite imagery and the standard map.
             </p>
           </section>
         </div>

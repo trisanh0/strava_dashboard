@@ -10,6 +10,7 @@ import {
   getTeamLabel,
   getTeamMapRamp,
   getTeamShortLabel,
+  isTeamSeason,
 } from "../lib/seasons";
 import {
   LOCKED_RESOLUTION,
@@ -78,24 +79,6 @@ function buildOwnerColorExpression(
   ] as unknown as maplibregl.ExpressionSpecification;
 }
 
-function buildRouteColorExpression(
-  season: SeasonConfig,
-  isDark: boolean,
-  fallbackColor: string,
-): maplibregl.ExpressionSpecification {
-  if (season.teams.length === 0) return fallbackColor as unknown as maplibregl.ExpressionSpecification;
-  const branches: unknown[] = [];
-  for (const team of season.teams) {
-    branches.push(team.id, getTeamColor(team.id, isDark, season));
-  }
-  return [
-    "match",
-    ["get", "team"],
-    ...branches,
-    fallbackColor,
-  ] as unknown as maplibregl.ExpressionSpecification;
-}
-
 export function TerritoryView({
   season,
   isDark,
@@ -108,12 +91,14 @@ export function TerritoryView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [viewMode, setViewMode] = useState<MapViewMode>("territory");
+  const hasTeams = isTeamSeason(season);
+  const [viewMode, setViewMode] = useState<MapViewMode>(() =>
+    isTeamSeason(season) ? "territory" : "heatmap",
+  );
   const [territoryRule, setTerritoryRule] = useState<TerritoryRule>("turf_visits");
   const [selectedMonth, setSelectedMonth] = useState<string | "all" | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const handleCloseHelp = useCallback(() => setHelpOpen(false), []);
-  const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
   const [fogBasemap, setFogBasemap] = useState<"satellite" | "map">("satellite");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
   const [filterTeam, setFilterTeam] = useState<string | null>(null);
@@ -141,16 +126,27 @@ export function TerritoryView({
   }, [me, myTeam]);
 
   useEffect(() => {
+    setViewMode(hasTeams ? "territory" : "heatmap");
     setSelectedMonth(null);
     setFilterAthlete(null);
     setFilterTeam(null);
     initialFitDoneRef.current = false;
-  }, [season.year]);
+  }, [season.year, hasTeams]);
+
+  const resolvedViewMode: MapViewMode =
+    !hasTeams && viewMode === "territory" ? "heatmap" : viewMode;
+  const routeScope: number | "all" =
+    resolvedViewMode === "territory" && hasTeams ? season.year : "all";
+
+  useEffect(() => {
+    initialFitDoneRef.current = false;
+  }, [routeScope]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    loadTerritoryData(season.year, refreshNonce > 0, season.routesFallback)
+    const fallbackPath = routeScope === "all" ? "/routes-2026.json" : season.routesFallback;
+    loadTerritoryData(routeScope, refreshNonce > 0, fallbackPath)
       .then((data) => {
         if (!active) return;
         setDataset(data);
@@ -165,7 +161,7 @@ export function TerritoryView({
     return () => {
       active = false;
     };
-  }, [season.year, season.routesFallback, refreshNonce]);
+  }, [routeScope, season.routesFallback, refreshNonce]);
 
   const datasetHasRoutes = useMemo(
     () => Boolean(dataset?.activities.some((a) => a.coords && a.coords.length >= 2)),
@@ -174,10 +170,10 @@ export function TerritoryView({
 
   const monthlySummary = useMemo(
     () =>
-      dataset
+      dataset && routeScope !== "all"
         ? computeMonthlyTerritoryRounds(dataset, territoryRule, season, LOCKED_RESOLUTION)
         : null,
-    [dataset, territoryRule, season],
+    [dataset, routeScope, territoryRule, season],
   );
 
   const resolvedMonth =
@@ -187,22 +183,24 @@ export function TerritoryView({
 
   // Keep the active month pill scrolled into view on narrow screens
   useEffect(() => {
-    if (viewMode === "territory" && resolvedMonth && activeMonthBtnRef.current) {
+    if (resolvedViewMode === "territory" && resolvedMonth && activeMonthBtnRef.current) {
       activeMonthBtnRef.current.scrollIntoView({
         inline: "nearest",
         block: "nearest",
       });
     }
-  }, [viewMode, resolvedMonth]);
+  }, [resolvedViewMode, resolvedMonth]);
 
   const effectiveMode: TerritoryMode =
-    viewMode === "heatmap" && datasetHasRoutes
-      ? "heatmap"
-      : viewMode === "fog"
+    resolvedViewMode === "heatmap"
+      ? !loading && !datasetHasRoutes
+        ? "fog"
+        : "heatmap"
+      : resolvedViewMode === "fog"
         ? "fog"
         : territoryRule;
 
-  const activeMonthFilter = viewMode === "territory" ? resolvedMonth : null;
+  const activeMonthFilter = resolvedViewMode === "territory" ? resolvedMonth : null;
 
   const state = useMemo(
     () =>
@@ -230,6 +228,8 @@ export function TerritoryView({
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
   const contestedColor = isDark ? "#64748b" : "#475569";
   const fogEdgeColor = isDark ? "#38bdf8" : "#0284c7";
+  const heatmapGlowColor = "#f97316";
+  const heatmapCoreColor = isDark ? "#fb923c" : "#ea580c";
   const hoverStroke = isDark ? "#f8fafc" : "#0f172a";
 
   const styleUrl = isDark
@@ -468,9 +468,7 @@ export function TerritoryView({
         },
       });
 
-      // Street-level route heatmap layers (wide soft halo + crisp core)
-      const routeColorExpr = buildRouteColorExpression(season, isDark, fogEdgeColor);
-
+      // Street-level route heatmap layers (all-time unified ramp, light strokes)
       map.addLayer({
         id: "routes-glow",
         type: "line",
@@ -481,16 +479,16 @@ export function TerritoryView({
           "line-join": "round",
         },
         paint: {
-          "line-color": routeColorExpr,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 15, 9],
-          "line-blur": 3,
+          "line-color": heatmapGlowColor,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 2.6, 15, 5.8],
+          "line-blur": 2.5,
           "line-opacity": [
             "case",
             ["get", "isFilteredOut"],
-            0.015,
+            0.01,
             ["get", "isFocused"],
-            isDark ? 0.28 : 0.2,
-            isDark ? 0.15 : 0.1,
+            isDark ? 0.2 : 0.14,
+            isDark ? 0.065 : 0.05,
           ],
         },
       });
@@ -505,15 +503,15 @@ export function TerritoryView({
           "line-join": "round",
         },
         paint: {
-          "line-color": routeColorExpr,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.4, 15, 2.8],
+          "line-color": heatmapCoreColor,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.85, 15, 1.8],
           "line-opacity": [
             "case",
             ["get", "isFilteredOut"],
-            0.03,
+            0.015,
             ["get", "isFocused"],
-            isDark ? 0.72 : 0.65,
-            isDark ? 0.42 : 0.36,
+            isDark ? 0.58 : 0.52,
+            isDark ? 0.17 : 0.15,
           ],
         },
       });
@@ -715,53 +713,34 @@ export function TerritoryView({
     );
   }, [readyMap, season, isDark, fogEdgeColor]);
 
-  // Update Heatmap route palette when switching between Teams and Everyone
+  // Update Heatmap route palette when theme changes on a mounted map
   useEffect(() => {
     const map = readyMap;
     if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
     if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
 
-    if (heatmapColorMode === "everyone") {
-      map.setPaintProperty("routes-glow", "line-color", "#f59e0b");
-      map.setPaintProperty("routes-glow", "line-opacity", [
-        "case",
-        ["get", "isFilteredOut"],
-        0.015,
-        ["get", "isFocused"],
-        isDark ? 0.3 : 0.22,
-        isDark ? 0.14 : 0.1,
-      ]);
-      map.setPaintProperty("routes-core", "line-color", isDark ? "#fde047" : "#b45309");
-      map.setPaintProperty("routes-core", "line-opacity", [
-        "case",
-        ["get", "isFilteredOut"],
-        0.03,
-        ["get", "isFocused"],
-        isDark ? 0.78 : 0.7,
-        isDark ? 0.36 : 0.32,
-      ]);
-    } else {
-      const teamColorExpr = buildRouteColorExpression(season, isDark, fogEdgeColor);
-      map.setPaintProperty("routes-glow", "line-color", teamColorExpr);
-      map.setPaintProperty("routes-glow", "line-opacity", [
-        "case",
-        ["get", "isFilteredOut"],
-        0.015,
-        ["get", "isFocused"],
-        isDark ? 0.28 : 0.2,
-        isDark ? 0.15 : 0.1,
-      ]);
-      map.setPaintProperty("routes-core", "line-color", teamColorExpr);
-      map.setPaintProperty("routes-core", "line-opacity", [
-        "case",
-        ["get", "isFilteredOut"],
-        0.03,
-        ["get", "isFocused"],
-        isDark ? 0.72 : 0.65,
-        isDark ? 0.42 : 0.36,
-      ]);
-    }
-  }, [readyMap, season, isDark, heatmapColorMode, fogEdgeColor]);
+    map.setPaintProperty("routes-glow", "line-color", heatmapGlowColor);
+    map.setPaintProperty("routes-glow", "line-width", ["interpolate", ["linear"], ["zoom"], 10, 2.6, 15, 5.8]);
+    map.setPaintProperty("routes-glow", "line-blur", 2.5);
+    map.setPaintProperty("routes-glow", "line-opacity", [
+      "case",
+      ["get", "isFilteredOut"],
+      0.01,
+      ["get", "isFocused"],
+      isDark ? 0.2 : 0.14,
+      isDark ? 0.065 : 0.05,
+    ]);
+    map.setPaintProperty("routes-core", "line-color", heatmapCoreColor);
+    map.setPaintProperty("routes-core", "line-width", ["interpolate", ["linear"], ["zoom"], 10, 0.85, 15, 1.8]);
+    map.setPaintProperty("routes-core", "line-opacity", [
+      "case",
+      ["get", "isFilteredOut"],
+      0.015,
+      ["get", "isFocused"],
+      isDark ? 0.58 : 0.52,
+      isDark ? 0.17 : 0.15,
+    ]);
+  }, [readyMap, isDark, heatmapGlowColor, heatmapCoreColor]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -784,19 +763,78 @@ export function TerritoryView({
     });
   };
 
+  const modeOptions: Array<{ value: MapViewMode; label: string }> = [
+    ...(hasTeams ? [{ value: "territory" as const, label: "Territory" }] : []),
+    ...(resolvedViewMode === "territory" || datasetHasRoutes || loading
+      ? [{ value: "heatmap" as const, label: "Heatmap" }]
+      : []),
+    { value: "fog", label: "Fog of World" },
+  ];
+
+  const renderHeader = (headerSubtitle: string) => (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+          Map
+        </h1>
+        <p className="mt-0.5 text-xs text-[var(--text-muted)]">{headerSubtitle}</p>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <SegmentedControl
+          value={
+            resolvedViewMode === "heatmap" && !loading && !datasetHasRoutes
+              ? hasTeams
+                ? "territory"
+                : "fog"
+              : resolvedViewMode
+          }
+          onChange={(m) => setViewMode(m)}
+          options={modeOptions}
+        />
+        <button
+          type="button"
+          onClick={() => setHelpOpen(true)}
+          aria-label="How the map works"
+          title="How the map works"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+        >
+          <HelpCircle className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+
   if (loading) {
     return (
-      <div className="flex min-h-[360px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
-        Loading map...
+      <div className="space-y-5">
+        {renderHeader("Loading GPS routes...")}
+        <div className="flex min-h-[360px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
+          Loading map...
+        </div>
+        <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />
       </div>
     );
   }
 
   if (error || !dataset || !state) {
     return (
-      <EmptyState
-        message={error ?? "No GPS route data is available yet."}
-      />
+      <div className="space-y-5">
+        {renderHeader(
+          routeScope === "all"
+            ? "0 GPS routes logged yet"
+            : `No ${season.year} GPS routes yet`,
+        )}
+        <EmptyState
+          message={
+            error ??
+            (routeScope === "all"
+              ? "No GPS route data is available yet."
+              : `No ${season.year} GPS routes logged yet. Switch to Heatmap or Fog of World to view all-time routes.`)
+          }
+        />
+        <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />
+      </div>
     );
   }
 
@@ -812,7 +850,10 @@ export function TerritoryView({
     ? `${activeRound.shortLabel} ${datasetYear}`
     : `All ${datasetYear}`;
   const meExplorer = me ? explorers.find((e) => e.name === me) ?? null : null;
-  const hasMyTeam = Boolean(myTeam && explorers.some((e) => e.team === myTeam));
+  const hasMyTeam =
+    resolvedViewMode === "territory" &&
+    hasTeams &&
+    Boolean(myTeam && explorers.some((e) => e.team === myTeam));
   const quickScope: "all" | "team" | "me" =
     filterAthlete && me && filterAthlete === me
       ? "me"
@@ -834,45 +875,19 @@ export function TerritoryView({
     1,
   );
 
-  const modeOptions: Array<{ value: MapViewMode; label: string }> = [
-    { value: "territory", label: "Territory" },
-    ...(datasetHasRoutes ? [{ value: "heatmap" as const, label: "Heatmap" }] : []),
-    { value: "fog", label: "Fog of World" },
-  ];
-
   const subtitle =
-    viewMode === "territory" && activeMonthFilter && state.dateRange.start
-      ? `${state.filteredActivityCount.toLocaleString("en-US")} GPS routes · ${periodLabel}`
-      : `${dataset.gpsActivities.toLocaleString("en-US")} GPS routes · ${formatDateDisplay(dataset.dateRange.start)} to ${formatDateDisplay(dataset.dateRange.end)}`;
+    !dataset.dateRange.start
+      ? "0 GPS routes logged yet"
+      : routeScope === "all"
+        ? `All-time · ${dataset.gpsActivities.toLocaleString("en-US")} GPS routes · ${formatDateDisplay(dataset.dateRange.start)} to ${formatDateDisplay(dataset.dateRange.end)}`
+        : activeMonthFilter && state.dateRange.start
+          ? `${state.filteredActivityCount.toLocaleString("en-US")} GPS routes · ${periodLabel}`
+          : `${dataset.gpsActivities.toLocaleString("en-US")} GPS routes · ${formatDateDisplay(dataset.dateRange.start)} to ${formatDateDisplay(dataset.dateRange.end)}`;
 
   return (
     <div className="space-y-5">
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
-            Map
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <SegmentedControl
-            value={viewMode === "heatmap" && !datasetHasRoutes ? "territory" : viewMode}
-            onChange={(m) => setViewMode(m)}
-            options={modeOptions}
-          />
-          <button
-            type="button"
-            onClick={() => setHelpOpen(true)}
-            aria-label="How the map works"
-            title="How the map works"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-          >
-            <HelpCircle className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+      {renderHeader(subtitle)}
 
       {/* Scoreboard Strip */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
@@ -1099,23 +1114,13 @@ export function TerritoryView({
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-            {viewMode === "territory" && (
+            {resolvedViewMode === "territory" && hasTeams && (
               <SegmentedControl
                 value={territoryRule}
                 onChange={(v) => setTerritoryRule(v)}
                 options={[
                   { value: "turf_visits", label: "Most visits" },
                   { value: "turf_koth", label: "Last visit" },
-                ]}
-              />
-            )}
-            {effectiveMode === "heatmap" && (
-              <SegmentedControl
-                value={heatmapColorMode}
-                onChange={(v) => setHeatmapColorMode(v)}
-                options={[
-                  { value: "teams", label: "Teams" },
-                  { value: "everyone", label: "Everyone" },
                 ]}
               />
             )}
@@ -1231,31 +1236,16 @@ export function TerritoryView({
                 </>
               )
             ) : effectiveMode === "heatmap" ? (
-              heatmapColorMode === "everyone" ? (
-                <>
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      className="h-2.5 w-2.5 rounded-sm"
-                      style={{ backgroundColor: isDark ? "#fde047" : "#b45309" }}
-                    />
-                    All routes
-                  </span>
-                  <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
-                </>
-              ) : (
-                <>
-                  {season.teams.map((t) => (
-                    <span key={t.id} className="flex items-center gap-1.5">
-                      <span
-                        className="h-2.5 w-2.5 rounded-sm"
-                        style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
-                      />
-                      {getTeamShortLabel(t.id, season)}
-                    </span>
-                  ))}
-                  <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
-                </>
-              )
+              <>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-sm"
+                    style={{ backgroundColor: heatmapCoreColor }}
+                  />
+                  All-time routes
+                </span>
+                <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
+              </>
             ) : (
               <>
                 {season.teams.map((t) => (
@@ -1310,7 +1300,12 @@ export function TerritoryView({
 
           <div className="divide-y divide-[var(--border)]">
             {explorers.map((exp, idx) => {
-              const color = getTeamColor(exp.team, isDark, season);
+              const color =
+                effectiveMode === "heatmap"
+                  ? heatmapCoreColor
+                  : effectiveMode === "fog"
+                    ? fogEdgeColor
+                    : getTeamColor(exp.team, isDark, season);
               const primaryValue = effectiveMode === "heatmap" ? exp.activitiesCount : exp.uniqueHexes;
               const pct = Math.max(3, (primaryValue / maxExplorerMetric) * 100);
               const active = filterAthlete === exp.name;
@@ -1413,7 +1408,14 @@ export function TerritoryView({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className="h-4 w-[3px] shrink-0 rounded-full"
-                    style={{ backgroundColor: getTeamColor(ev.team, isDark, season) }}
+                    style={{
+                      backgroundColor:
+                        effectiveMode === "heatmap"
+                          ? heatmapCoreColor
+                          : effectiveMode === "fog"
+                            ? fogEdgeColor
+                            : getTeamColor(ev.team, isDark, season),
+                    }}
                   />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-[var(--text)]">

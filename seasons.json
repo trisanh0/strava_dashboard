@@ -1,5 +1,6 @@
 {
   "defaultYear": 2026,
+  "reviewYear": 2026,
   "seasons": {
     "2026": {
       "year": 2026,
@@ -47,6 +48,53 @@
       ],
       "multipliers": {
         "Hike": 0.5,
+        "Ride": 0.3,
+        "Rowing": 0.75,
+        "Run": 1.0,
+        "Swim": 4.0,
+        "Walk": 0.2,
+        "Workout": 0.3
+      },
+      "timeBasedMultipliers": {},
+      "paceRules": {
+        "global": {},
+        "byAthlete": {
+          "Srikar": {
+            "Run": {
+              "threshold": 9.0,
+              "multiplier": 0.6
+            }
+          }
+        }
+      }
+    },
+    "2027": {
+      "year": 2027,
+      "start": "2027-01-01",
+      "end": "2027-12-31",
+      "groupDistanceGoal": 10000,
+      "teams": [
+        {
+          "id": "Solo",
+          "label": "Individual",
+          "shortLabel": "Individual",
+          "color": {
+            "light": "#0284C7",
+            "dark": "#38BDF8"
+          },
+          "matrixRamp": {
+            "light": ["#e0f2fe", "#7dd3fc", "#0284c7", "#075985"],
+            "dark": ["#0c2d48", "#0369a1", "#0ea5e9", "#38bdf8"]
+          },
+          "mapRamp": {
+            "light": ["#7dd3fc", "#0ea5e9", "#0284c7", "#075985"],
+            "dark": ["#0369a1", "#0284c7", "#0ea5e9", "#38bdf8"]
+          },
+          "members": ["Andy", "Ben", "Jared", "Jinchien", "Minnie", "Ravi", "Raymond", "Scott", "Srikar", "Tommy", "Trisan", "Wilco"]
+        }
+      ],
+      "multipliers": {
+        "Hike": 0.75,
         "Ride": 0.3,
         "Rowing": 0.75,
         "Run": 1.0,

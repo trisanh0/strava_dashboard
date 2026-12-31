@@ -90,8 +90,8 @@ function getEdgeCache(): Cache {
   return cacheStorage.default;
 }
 
-function routesCacheKey(year: number): Request {
-  return new Request(`https://sleep-comp.internal/routes-v1-${year}`);
+function routesCacheKey(scope: number | "all"): Request {
+  return new Request(`https://sleep-comp.internal/routes-v1-${scope}`);
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -211,12 +211,13 @@ async function handleRoutesGet(
   }
 
   const url = new URL(request.url);
-  const yearParam = url.searchParams.get("year") ?? String(rawSeasons.defaultYear);
-  if (!/^\d{4}$/.test(yearParam)) {
+  const yearParam = (url.searchParams.get("year") ?? String(rawSeasons.defaultYear)).trim().toLowerCase();
+  const isAll = yearParam === "all";
+  if (!isAll && !/^\d{4}$/.test(yearParam)) {
     return jsonResponse({ error: "Invalid year" }, 400);
   }
-  const year = Number(yearParam);
-  if (year < 2020 || year > 2100) {
+  const year = isAll ? null : Number(yearParam);
+  if (year !== null && (year < 2020 || year > 2100)) {
     return jsonResponse({ error: "Invalid year" }, 400);
   }
 
@@ -226,7 +227,8 @@ async function handleRoutesGet(
 
   const forceRefresh = url.searchParams.get("refresh") === "1";
   const edgeCache = getEdgeCache();
-  const cacheKey = routesCacheKey(year);
+  const cacheScope: number | "all" = isAll ? "all" : (year as number);
+  const cacheKey = routesCacheKey(cacheScope);
 
   if (!forceRefresh) {
     const hit = await edgeCache.match(cacheKey);
@@ -243,15 +245,23 @@ async function handleRoutesGet(
     }
   }
 
-  const result = await env.DB.prepare(
-    `SELECT strava_id, athlete, team, sport, title, date_str, start_ts,
-            distance_km, effort, bbox_json, poly, epsilon_m, updated_at
-     FROM routes
-     WHERE year = ? AND deleted_at IS NULL
-     ORDER BY date_str ASC, start_ts ASC, strava_id ASC`,
-  )
-    .bind(year)
-    .all<RouteRow>();
+  const result = isAll
+    ? await env.DB.prepare(
+        `SELECT strava_id, athlete, team, sport, title, date_str, start_ts,
+                distance_km, effort, bbox_json, poly, epsilon_m, updated_at
+         FROM routes
+         WHERE deleted_at IS NULL
+         ORDER BY date_str ASC, start_ts ASC, strava_id ASC`,
+      ).all<RouteRow>()
+    : await env.DB.prepare(
+        `SELECT strava_id, athlete, team, sport, title, date_str, start_ts,
+                distance_km, effort, bbox_json, poly, epsilon_m, updated_at
+         FROM routes
+         WHERE year = ? AND deleted_at IS NULL
+         ORDER BY date_str ASC, start_ts ASC, strava_id ASC`,
+      )
+        .bind(year)
+        .all<RouteRow>();
 
   const rows = result.results ?? [];
   if (rows.length === 0) {
@@ -285,7 +295,7 @@ async function handleRoutesGet(
 
   const payload = JSON.stringify({
     version: 1,
-    year,
+    year: cacheScope,
     epsilonM,
     generatedAt: latestUpdatedAt || new Date().toISOString(),
     count: activities.length,
@@ -431,7 +441,10 @@ async function handleRoutesIngest(request: Request, env: Env): Promise<Response>
   await env.DB.batch(stmts);
 
   const edgeCache = getEdgeCache();
-  await Promise.all([...affectedYears].map((y) => edgeCache.delete(routesCacheKey(y))));
+  await Promise.all([
+    ...[...affectedYears].map((y) => edgeCache.delete(routesCacheKey(y))),
+    edgeCache.delete(routesCacheKey("all")),
+  ]);
 
   return jsonResponse(
     { ok: true, upserted: stmts.length, years: [...affectedYears].sort((a, b) => a - b) },

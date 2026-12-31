@@ -200,7 +200,7 @@ export function polylineToH3Cells(
 
 interface RawRoutesPayload {
   version?: number;
-  year?: number;
+  year?: number | "all";
   epsilonM?: number;
   generatedAt?: string;
   count?: number;
@@ -242,13 +242,13 @@ async function fetchRoutesPayload(url: string): Promise<RawRoutesPayload | null>
 }
 
 export async function loadTerritoryData(
-  year: number,
+  year: number | "all",
   forceRefresh = false,
   fallbackPath?: string,
 ): Promise<TerritoryDataset | null> {
   // Prefer live /api/routes endpoint, falling back to local static routes JSON
   const apiUrl = `/api/routes?year=${year}${forceRefresh ? "&refresh=1" : ""}`;
-  const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
+  const fallbackUrl = fallbackPath ?? (year === "all" ? "/routes-2026.json" : `/routes-${year}.json`);
   const raw =
     (await fetchRoutesPayload(apiUrl)) ??
     (await fetchRoutesPayload(fallbackUrl));

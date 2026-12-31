@@ -32,7 +32,46 @@ function localApiProxyPlugin(): Plugin {
       server.middlewares.use("/api/routes", (req, res) => {
         try {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
-          const year = url.searchParams.get("year") ?? readDefaultSeasonYear();
+          const year = (url.searchParams.get("year") ?? readDefaultSeasonYear()).trim().toLowerCase();
+          if (year === "all") {
+            const pubDir = path.resolve(__dirname, "public");
+            const files = fs
+              .readdirSync(pubDir)
+              .filter((f) => /^routes-\d{4}\.json$/.test(f))
+              .sort();
+            if (files.length === 0) {
+              res.statusCode = 404;
+              res.setHeader("Content-Type", "application/json; charset=utf-8");
+              res.end(JSON.stringify({ error: "Not found" }));
+              return;
+            }
+            const merged: Array<Record<string, unknown>> = [];
+            for (const f of files) {
+              const raw = JSON.parse(fs.readFileSync(path.join(pubDir, f), "utf-8")) as {
+                activities?: Array<Record<string, unknown>>;
+              };
+              if (Array.isArray(raw.activities)) merged.push(...raw.activities);
+            }
+            merged.sort(
+              (a, b) =>
+                String(a.dateStr ?? "").localeCompare(String(b.dateStr ?? "")) ||
+                (Number(a.startTs ?? 0) - Number(b.startTs ?? 0)) ||
+                String(a.id ?? "").localeCompare(String(b.id ?? "")),
+            );
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.setHeader("X-Data-Source", "local-file");
+            res.end(
+              JSON.stringify({
+                version: 1,
+                year: "all",
+                epsilonM: 3,
+                generatedAt: new Date().toISOString(),
+                count: merged.length,
+                activities: merged,
+              }),
+            );
+            return;
+          }
           if (!/^\d{4}$/.test(year)) {
             res.statusCode = 400;
             res.setHeader("Content-Type", "application/json; charset=utf-8");

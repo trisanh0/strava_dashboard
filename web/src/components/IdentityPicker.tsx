@@ -32,7 +32,13 @@ export function IdentityPicker({
   onClose,
 }: IdentityPickerProps) {
   const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
-  const logoColorB = season.teams[1] ? getTeamColor(season.teams[1].id, isDark, season) : "#3b82f6";
+  const logoColorB = season.teams[1]
+    ? getTeamColor(season.teams[1].id, isDark, season)
+    : season.teams.length === 1
+      ? isDark
+        ? "#94a3b8"
+        : "#64748b"
+      : "#3b82f6";
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";

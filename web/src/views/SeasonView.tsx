@@ -23,6 +23,7 @@ import {
   getTeamColor,
   getTeamLabel,
   getTeamShortLabel,
+  isTeamSeason,
 } from "../lib/seasons";
 
 interface SeasonViewProps {
@@ -108,10 +109,15 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
 }) {
   const [metric, setMetric] = useState<"effort" | "sessions">("effort");
   const tc = chartThemeColors(isDark);
+  const hasTeams = isTeamSeason(season);
 
   const breakdown = useMemo(
     () => computeWeeklyTeamBreakdown(yearActivities, season),
     [yearActivities, season],
+  );
+  const activeDaysCount = useMemo(
+    () => new Set(yearActivities.map((a) => a.dateStr)).size,
+    [yearActivities],
   );
 
   const option = useMemo<echarts.EChartsOption>(() => {
@@ -132,6 +138,13 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
           const idx = (arr[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const row = breakdown.days[idx];
           if (!row) return "";
+          if (!hasTeams) {
+            const val =
+              metric === "effort"
+                ? `${formatEffort(row.totalEffort)} effort`
+                : `${row.totalSessions} ${row.totalSessions === 1 ? "session" : "sessions"}`;
+            return `<strong>${row.day}</strong><br/>${val}`;
+          }
           const lines = season.teams.map((t) =>
             metric === "effort"
               ? `${t.shortLabel}: ${formatEffort(row.effortByTeam[t.id] ?? 0)}`
@@ -142,6 +155,7 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         },
       },
       legend: {
+        show: hasTeams,
         top: 0,
         right: 0,
         icon: "roundRect",
@@ -196,7 +210,7 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         };
       }),
     };
-  }, [breakdown, metric, tc, isDark, season]);
+  }, [breakdown, metric, tc, isDark, season, hasTeams]);
 
   return (
     <Card className="flex flex-col justify-between gap-3">
@@ -227,13 +241,20 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
             {breakdown.weekendEffortPct.toFixed(1)}%
           </div>
         </div>
-        <div>
-          <div className="text-[10.5px] text-[var(--text-subtle)]">Weekend lead</div>
-          <div className="font-semibold text-[var(--text)]">
-            {getTeamShortLabel(breakdown.weekendLeader.team, season)} +
-            {Math.round(breakdown.weekendLeader.margin)}
+        {hasTeams ? (
+          <div>
+            <div className="text-[10.5px] text-[var(--text-subtle)]">Weekend lead</div>
+            <div className="font-semibold text-[var(--text)]">
+              {getTeamShortLabel(breakdown.weekendLeader.team, season)} +
+              {Math.round(breakdown.weekendLeader.margin)}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div>
+            <div className="text-[10.5px] text-[var(--text-subtle)]">Active days</div>
+            <div className="font-semibold text-[var(--text)]">{activeDaysCount}</div>
+          </div>
+        )}
       </div>
     </Card>
   );
@@ -415,6 +436,7 @@ export function SeasonView({
   onOpenMatchup,
 }: SeasonViewProps) {
   const year = season.year;
+  const hasTeams = isTeamSeason(season);
   const teamAId = season.teams[0]?.id ?? "";
   const teamBId = season.teams[1]?.id ?? "";
   const teamALabel = teamAId ? getTeamLabel(teamAId, season) : "Team A";
@@ -546,6 +568,13 @@ export function SeasonView({
   const monthsElapsed = frame ? frame.monthNum : 12;
   const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
   const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
+  const totalGroupEffort = frame
+    ? frame.athletes.reduce((sum, a) => sum + a.effort, 0)
+    : yearActivities.reduce((sum, a) => sum + a.effort, 0);
+  const activeAthleteCount = frame
+    ? frame.athletes.filter((a) => a.sessions > 0).length
+    : new Set(yearActivities.map((a) => a.name)).size;
+  const leaderAthlete = frame?.athletes[0] ?? null;
 
   const metricLabel = (row: DailyReplayAthlete): { primary: string; secondary: string } => {
     switch (ladderMetric) {
@@ -577,58 +606,84 @@ export function SeasonView({
       {/* 1. Season Scoreboard */}
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="p-5 sm:p-7">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
-              {year} Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
-            </div>
-            <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
-              {leadTeamLabel} +{formatEffort(leadDiff)} effort
-            </div>
-          </div>
+          {hasTeams ? (
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
+                  {year} Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+                </div>
+                <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
+                  {leadTeamLabel} +{formatEffort(leadDiff)} effort
+                </div>
+              </div>
 
-          <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
-                <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                  {teamALabel}
-                </span>
-              </div>
-              <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                {formatEffort(teamAPts)}
-              </div>
-              <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
-              </div>
-            </div>
+              <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
+                    <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+                      {teamALabel}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                    {formatEffort(teamAPts)}
+                  </div>
+                  <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
+                    {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                  </div>
+                </div>
 
-            <div className="min-w-0 text-right">
-              <div className="inline-flex items-center justify-end gap-2">
-                <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                  {teamBLabel}
-                </span>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
+                <div className="min-w-0 text-right">
+                  <div className="inline-flex items-center justify-end gap-2">
+                    <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+                      {teamBLabel}
+                    </span>
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
+                  </div>
+                  <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                    {formatEffort(teamBPts)}
+                  </div>
+                  <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
+                    {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                  </div>
+                </div>
               </div>
-              <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                {formatEffort(teamBPts)}
-              </div>
-              <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
-              </div>
-            </div>
-          </div>
 
-          {/* 1:1 tug-of-war bar */}
-          <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-            <div
-              className="h-full transition-[width] duration-300"
-              style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
-            />
-            <div
-              className="h-full transition-[width] duration-300"
-              style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
-            />
-          </div>
+              {/* 1:1 tug-of-war bar */}
+              <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                <div
+                  className="h-full transition-[width] duration-300"
+                  style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
+                />
+                <div
+                  className="h-full transition-[width] duration-300"
+                  style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
+                  {year} Individual Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+                </div>
+                {leaderAthlete && (
+                  <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
+                    #1 {leaderAthlete.name} · {formatEffort(leaderAthlete.effort)}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                  {formatEffort(totalGroupEffort)}
+                </div>
+                <div className="mt-1.5 text-xs tabular-nums text-[var(--text-subtle)]">
+                  {activeAthleteCount} active {activeAthleteCount === 1 ? "athlete" : "athletes"} · Pre-draft individual leaderboard
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Telemetry rail */}
           <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-4">
@@ -669,55 +724,57 @@ export function SeasonView({
       </section>
 
       {/* 2. The Season Swing — Native Interactive SVG */}
-      <Card>
-        <div className="mb-2 space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
-            <SegmentedControl
-              value={leadMode}
-              onChange={setLeadMode}
-              options={[
-                { value: "margin", label: "Lead Margin" },
-                { value: "totals", label: "Cumulative" },
-              ]}
-            />
+      {hasTeams && (
+        <Card>
+          <div className="mb-2 space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
+              <SegmentedControl
+                value={leadMode}
+                onChange={setLeadMode}
+                options={[
+                  { value: "margin", label: "Lead Margin" },
+                  { value: "totals", label: "Cumulative" },
+                ]}
+              />
+            </div>
+            <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+              {peakBLead && (
+                <span>
+                  Peak {teamBShort} lead:{" "}
+                  <strong className="text-[var(--text)]">
+                    +{formatEffort(peakBLead.margin)}
+                  </strong>{" "}
+                  ({formatDateDisplay(peakBLead.dateStr)})
+                </span>
+              )}
+              {replayIndex.crossoverIdx !== null && (
+                <span>
+                  Flipped:{" "}
+                  <strong className="text-[var(--text)]">
+                    {formatDateDisplay(replayIndex.dates[replayIndex.crossoverIdx])}
+                  </strong>
+                </span>
+              )}
+              {peakALead && (
+                <span>
+                  Peak {teamAShort} lead:{" "}
+                  <strong className="text-[var(--text)]">
+                    +{formatEffort(peakALead.margin)}
+                  </strong>
+                </span>
+              )}
+            </p>
           </div>
-          <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
-            {peakBLead && (
-              <span>
-                Peak {teamBShort} lead:{" "}
-                <strong className="text-[var(--text)]">
-                  +{formatEffort(peakBLead.margin)}
-                </strong>{" "}
-                ({formatDateDisplay(peakBLead.dateStr)})
-              </span>
-            )}
-            {replayIndex.crossoverIdx !== null && (
-              <span>
-                Flipped:{" "}
-                <strong className="text-[var(--text)]">
-                  {formatDateDisplay(replayIndex.dates[replayIndex.crossoverIdx])}
-                </strong>
-              </span>
-            )}
-            {peakALead && (
-              <span>
-                Peak {teamAShort} lead:{" "}
-                <strong className="text-[var(--text)]">
-                  +{formatEffort(peakALead.margin)}
-                </strong>
-              </span>
-            )}
-          </p>
-        </div>
-        <SeasonSwingChart
-          replayIndex={replayIndex}
-          season={season}
-          playDayIdx={safeDayIdx}
-          mode={leadMode}
-          isDark={isDark}
-        />
-      </Card>
+          <SeasonSwingChart
+            replayIndex={replayIndex}
+            season={season}
+            playDayIdx={safeDayIdx}
+            mode={leadMode}
+            isDark={isDark}
+          />
+        </Card>
+      )}
 
       {/* 3. FLIP-Animated Ladder + Balanced Right Column (Zero Whitespace) */}
       <div className="grid items-start gap-4 lg:grid-cols-12">
@@ -896,14 +953,16 @@ export function SeasonView({
           </Card>
 
           {/* Team Roster Share */}
-          <TeamRosterShareCard
-            yearActivities={yearActivities}
-            season={season}
-            winProb={winProb}
-            me={me}
-            isDark={isDark}
-            onOpenAthlete={onOpenAthlete}
-          />
+          {hasTeams && (
+            <TeamRosterShareCard
+              yearActivities={yearActivities}
+              season={season}
+              winProb={winProb}
+              me={me}
+              isDark={isDark}
+              onOpenAthlete={onOpenAthlete}
+            />
+          )}
 
           {/* Season Records — compact 2x3 grid */}
           <Card className="space-y-2.5 p-4">
@@ -982,7 +1041,8 @@ export function SeasonView({
                     {records.mostSessions.sessions}
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.mostSessions.name} · {getTeamLabel(records.mostSessions.team, season)}
+                    {records.mostSessions.name}
+                    {hasTeams ? ` · ${getTeamLabel(records.mostSessions.team, season)}` : ""}
                   </div>
                 </button>
               )}
@@ -1001,7 +1061,8 @@ export function SeasonView({
                     {records.longestDayStreak.days} days
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.longestDayStreak.name} · {getTeamLabel(records.longestDayStreak.team, season)}
+                    {records.longestDayStreak.name}
+                    {hasTeams ? ` · ${getTeamLabel(records.longestDayStreak.team, season)}` : ""}
                   </div>
                 </button>
               )}

@@ -17,12 +17,19 @@ import {
   loadLightRoutes,
   matchActivityToRoute,
 } from "../lib/polyline";
-import { type SeasonConfig, getTeamColor, getTeamLabel, getTeamShortLabel } from "../lib/seasons";
+import {
+  type SeasonConfig,
+  getTeamColor,
+  getTeamLabel,
+  getTeamShortLabel,
+  isTeamSeason,
+} from "../lib/seasons";
 
 interface HomeViewProps {
   me: string;
   yearActivities: Activity[];
   season: SeasonConfig;
+  reviewYear?: number;
   todayStr: string;
   isDark: boolean;
   refreshNonce?: number;
@@ -176,6 +183,7 @@ export function HomeView({
   me,
   yearActivities,
   season,
+  reviewYear,
   todayStr,
   isDark,
   refreshNonce = 0,
@@ -223,15 +231,26 @@ export function HomeView({
   if (!summary) {
     return (
       <div className="space-y-4">
-        <h1 className="text-3xl font-bold tracking-tight text-[var(--text)] sm:text-4xl">
-          Hello, {me}.
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold tracking-tight text-[var(--text)] sm:text-4xl">
+            Hello, {me}.
+          </h1>
+          <button
+            type="button"
+            onClick={() => onOpenCard(me)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
+          >
+            <CreditCard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            {reviewYear ? `${reviewYear} in Review` : "Year in Review"}
+          </button>
+        </div>
         <EmptyState message={`No activities logged yet in ${season.year}.`} />
       </div>
     );
   }
 
   const { standing, teamScoreboard, streaks, window30d } = summary;
+  const hasTeams = isTeamSeason(season);
   const myTeamColor = getTeamColor(standing.team, isDark, season);
   const totalTeamEffort = teamScoreboard.teamTotals.reduce((sum, t) => sum + t.effort, 0);
   const leadTeamLabel = teamScoreboard.leadTeam
@@ -272,7 +291,7 @@ export function HomeView({
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
               >
                 <CreditCard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                Year in Review
+                {reviewYear ? `${reviewYear} in Review` : "Year in Review"}
               </button>
             </div>
           </div>
@@ -280,10 +299,15 @@ export function HomeView({
           <p className="mt-2.5 max-w-3xl text-sm leading-relaxed text-[var(--text-muted)]">
             <span>
               You're <strong className={numCls}>{ordinal(standing.rank)}</strong> of{" "}
-              {summary.totalAthletes} on{" "}
-              <strong className="font-semibold text-[var(--text)]">
-                {getTeamLabel(standing.team, season)}
-              </strong>{" "}
+              {summary.totalAthletes}
+              {hasTeams && (
+                <>
+                  {" "}on{" "}
+                  <strong className="font-semibold text-[var(--text)]">
+                    {getTeamLabel(standing.team, season)}
+                  </strong>
+                </>
+              )}{" "}
               with{" "}
               <strong className={numCls}>{formatEffort(standing.effort)}</strong> effort
               {summary.leadOverSecond ? (
@@ -338,6 +362,7 @@ export function HomeView({
         </div>
 
         {/* Slim Team Race Strip */}
+        {hasTeams && (
         <div className="space-y-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2.5 sm:px-5">
           <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -387,6 +412,7 @@ export function HomeView({
             })}
           </div>
         </div>
+        )}
       </section>
 
       {/* 2. Compact 2-Column Bento: 12-Week Effort + Standings */}

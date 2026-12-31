@@ -8,6 +8,7 @@ import {
   getTeamColor,
   getTeamMatrixRamp,
   getTeamShortLabel,
+  isTeamSeason,
 } from "../lib/seasons";
 
 type MatrixMode = "balance" | "All" | "Me" | string;
@@ -41,7 +42,8 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   me = null,
   onOpenAthlete,
 }: ActivityMatrixProps) {
-  const [mode, setMode] = useState<MatrixMode>("balance");
+  const hasTeams = isTeamSeason(season);
+  const [mode, setMode] = useState<MatrixMode>(() => (hasTeams ? "balance" : "All"));
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
@@ -53,17 +55,26 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   const teamBLabel = teamB ? getTeamShortLabel(teamB.id, season) : "Team B";
 
   useEffect(() => {
+    setMode(hasTeams ? "balance" : "All");
+    setSelectedDate(null);
+  }, [season.year, hasTeams]);
+
+  useEffect(() => {
+    const fallback: MatrixMode = hasTeams ? "balance" : "All";
     if (!me && mode === "Me") {
-      setMode("balance");
+      setMode(fallback);
+    } else if (!hasTeams && mode !== "All" && mode !== "Me") {
+      setMode("All");
     } else if (
+      hasTeams &&
       mode !== "balance" &&
       mode !== "All" &&
       mode !== "Me" &&
       !season.teams.some((t) => t.id === mode)
     ) {
-      setMode("balance");
+      setMode(fallback);
     }
-  }, [me, mode, season.teams]);
+  }, [me, mode, season.teams, hasTeams]);
 
   const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
@@ -266,6 +277,18 @@ export const ActivityMatrix = memo(function ActivityMatrix({
       ? "Daily team lead. Click a day to see activities."
       : "Click a day to see activities.";
 
+  const modeOptions = hasTeams
+    ? [
+        { value: "balance", label: "Balance" },
+        { value: "All", label: "All" },
+        ...(me ? [{ value: "Me", label: "Me" }] : []),
+        ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
+      ]
+    : [
+        { value: "All", label: "All" },
+        ...(me ? [{ value: "Me", label: "Me" }] : []),
+      ];
+
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -273,16 +296,13 @@ export const ActivityMatrix = memo(function ActivityMatrix({
           <h2 className="text-sm font-semibold text-[var(--text)]">Effort Heatmap</h2>
           <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--text-muted)]">{subtitle}</p>
         </div>
-        <SegmentedControl
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "balance", label: "Balance" },
-            { value: "All", label: "All" },
-            ...(me ? [{ value: "Me", label: "Me" }] : []),
-            ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
-          ]}
-        />
+        {modeOptions.length > 1 && (
+          <SegmentedControl
+            value={mode}
+            onChange={setMode}
+            options={modeOptions}
+          />
+        )}
       </div>
 
       <div className="overflow-x-auto pb-1">
@@ -429,9 +449,11 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 {formatDateDisplay(inspectCell.dateStr)}
               </h3>
               <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                {season.teams
-                  .map((t) => `${t.shortLabel} ${formatEffort(inspectCell.effortByTeam[t.id] ?? 0)}`)
-                  .join(" · ")}
+                {hasTeams
+                  ? season.teams
+                      .map((t) => `${t.shortLabel} ${formatEffort(inspectCell.effortByTeam[t.id] ?? 0)}`)
+                      .join(" · ")
+                  : `${formatEffort(inspectCell.totalEffort)} effort · ${inspectCell.sessions.length} ${inspectCell.sessions.length === 1 ? "session" : "sessions"}`}
               </span>
             </div>
             <div className="flex items-center gap-1">

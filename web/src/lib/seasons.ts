@@ -43,6 +43,7 @@ export interface SeasonConfig {
 
 interface RawSeasonsFile {
   defaultYear: number;
+  reviewYear?: number;
   seasons: Record<string, SeasonConfig>;
 }
 
@@ -65,12 +66,29 @@ export const DEFAULT_SEASON_YEAR: number =
     ? parsed.defaultYear
     : AVAILABLE_YEARS[AVAILABLE_YEARS.length - 1];
 
+export const REVIEW_SEASON_YEAR: number =
+  typeof parsed.reviewYear === "number" && parsed.reviewYear in SEASONS_BY_YEAR
+    ? parsed.reviewYear
+    : DEFAULT_SEASON_YEAR;
+
+export function getActiveSeasonYear(todayStr: string): number {
+  const calYear = Number(todayStr.slice(0, 4));
+  if (Number.isFinite(calYear) && calYear in SEASONS_BY_YEAR) {
+    return calYear;
+  }
+  return DEFAULT_SEASON_YEAR;
+}
+
 export function getSeason(year: number): SeasonConfig {
   return SEASONS_BY_YEAR[year] ?? SEASONS_BY_YEAR[DEFAULT_SEASON_YEAR];
 }
 
 export function getSeasonTeamIds(season: SeasonConfig): string[] {
   return season.teams.map((t) => t.id);
+}
+
+export function isTeamSeason(season: SeasonConfig): boolean {
+  return season.teams.length >= 2;
 }
 
 export function getTeamConfig(teamId: string, season?: SeasonConfig): TeamConfig | undefined {

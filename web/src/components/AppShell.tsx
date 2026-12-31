@@ -1,22 +1,20 @@
 import type { ReactNode } from "react";
 import { ChevronDown, Moon, PartyPopper, RefreshCw, Sun, User } from "lucide-react";
-import { type SeasonConfig, getTeamColor } from "../lib/seasons";
+import { REVIEW_SEASON_YEAR, type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 export type TabId = "home" | "season" | "replay" | "matchups" | "territory" | "log";
 
 export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
   { id: "home", label: "Home", shortLabel: "Home" },
   { id: "season", label: "Overview", shortLabel: "Overview" },
-  { id: "replay", label: "Year in Review", shortLabel: "Review" },
-  { id: "matchups", label: "Head-to-Head", shortLabel: "H2H" },
   { id: "territory", label: "Map", shortLabel: "Map" },
   { id: "log", label: "Activities", shortLabel: "Log" },
+  { id: "matchups", label: "Head-to-Head", shortLabel: "H2H" },
+  { id: "replay", label: `${REVIEW_SEASON_YEAR} in Review`, shortLabel: String(REVIEW_SEASON_YEAR) },
 ];
 
 interface AppShellProps {
   season: SeasonConfig;
-  availableYears: number[];
-  onSelectYear: (year: number) => void;
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   me: string | null;
@@ -34,8 +32,6 @@ interface AppShellProps {
 
 export function AppShell({
   season,
-  availableYears,
-  onSelectYear,
   activeTab,
   onSelectTab,
   me,
@@ -55,13 +51,19 @@ export function AppShell({
   const visibleTabs = me ? TABS : TABS.filter((t) => t.id !== "home");
   const myTeamColor = myTeam ? getTeamColor(myTeam, isDark, season) : null;
   const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
-  const logoColorB = season.teams[1] ? getTeamColor(season.teams[1].id, isDark, season) : "#3b82f6";
+  const logoColorB = season.teams[1]
+    ? getTeamColor(season.teams[1].id, isDark, season)
+    : season.teams.length === 1
+      ? isDark
+        ? "#94a3b8"
+        : "#64748b"
+      : "#3b82f6";
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]">
         <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
-          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
             <button
               type="button"
               onClick={() => onSelectTab(me ? "home" : "season")}
@@ -86,24 +88,9 @@ export function AppShell({
                 <span>Fitness Comp</span>
               </span>
             </button>
-            {availableYears.length > 1 ? (
-              <select
-                aria-label="Season year"
-                value={season.year}
-                onChange={(e) => onSelectYear(Number(e.target.value))}
-                className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-xs font-normal text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus:outline-none"
-              >
-                {availableYears.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
-                {season.year}
-              </span>
-            )}
+            <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
+              {season.year}
+            </span>
           </div>
 
           <nav

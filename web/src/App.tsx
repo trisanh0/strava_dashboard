@@ -3,7 +3,7 @@ import { AppShell, type TabId, TABS } from "./components/AppShell";
 import { AthleteDrawer } from "./components/AthleteDrawer";
 import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { IdentityPicker } from "./components/IdentityPicker";
-import { AVAILABLE_YEARS, DEFAULT_SEASON_YEAR, getSeason } from "./lib/seasons";
+import { REVIEW_SEASON_YEAR, getActiveSeasonYear, getSeason } from "./lib/seasons";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { computeRosterByTeam } from "./lib/metrics";
 import { invalidateLightRoutesCache } from "./lib/polyline";
@@ -113,9 +113,9 @@ export function App() {
     };
   });
 
-  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_SEASON_YEAR);
-  const season = useMemo(() => getSeason(selectedYear), [selectedYear]);
   const todayStr = useMemo(() => getNzToday(), []);
+  const season = useMemo(() => getSeason(getActiveSeasonYear(todayStr)), [todayStr]);
+  const reviewSeason = useMemo(() => getSeason(REVIEW_SEASON_YEAR), []);
 
   useEffect(() => {
     document.title = `Sleep Comp Fitness Comp ${season.year}`;
@@ -222,6 +222,10 @@ export function App() {
     () => activities.filter((a) => a.year === season.year),
     [activities, season.year],
   );
+  const reviewYearActivities = useMemo(
+    () => activities.filter((a) => a.year === reviewSeason.year),
+    [activities, reviewSeason.year],
+  );
 
   const rosterByTeam = useMemo(
     () => computeRosterByTeam(yearActivities, season),
@@ -261,16 +265,8 @@ export function App() {
     }
   }, [loading, error, route.tab, me]);
 
-  const handleSelectYear = useCallback((year: number) => {
-    setSelectedYear(year);
-    setDrawerAthlete(null);
-    setRoute((r) => ({
-      ...r,
-      replayAthlete: "",
-      matchup1: "",
-      matchup2: "",
-    }));
-  }, []);
+  const drawerYearActivities = route.tab === "replay" ? reviewYearActivities : yearActivities;
+  const drawerSeason = route.tab === "replay" ? reviewSeason : season;
 
   const showSplash =
     !loading &&
@@ -361,8 +357,6 @@ export function App() {
 
       <AppShell
         season={season}
-        availableYears={AVAILABLE_YEARS}
-        onSelectYear={handleSelectYear}
         activeTab={route.tab}
         onSelectTab={handleNavigateTab}
         me={me}
@@ -382,6 +376,7 @@ export function App() {
             me={me}
             yearActivities={yearActivities}
             season={season}
+            reviewYear={reviewSeason.year}
             todayStr={todayStr}
             isDark={isDark}
             refreshNonce={refreshNonce}
@@ -406,8 +401,8 @@ export function App() {
         <Suspense fallback={<ViewFallback />}>
           {route.tab === "replay" && (
             <ReplayView
-              yearActivities={yearActivities}
-              season={season}
+              yearActivities={reviewYearActivities}
+              season={reviewSeason}
               isDark={isDark}
               me={me}
               subview={route.replaySub}
@@ -470,8 +465,8 @@ export function App() {
 
       <AthleteDrawer
         athlete={drawerAthlete}
-        yearActivities={yearActivities}
-        season={season}
+        yearActivities={drawerYearActivities}
+        season={drawerSeason}
         todayStr={todayStr}
         isDark={isDark}
         onClose={() => setDrawerAthlete(null)}

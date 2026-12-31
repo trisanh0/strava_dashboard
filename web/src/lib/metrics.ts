@@ -1697,7 +1697,9 @@ export function computeRosterByTeam(
   }
 
   const standings = computeStandings(yearActs);
+  const seenNames = new Set<string>();
   for (const s of standings) {
+    seenNames.add(s.name);
     const list = groups.get(s.team) ?? [];
     list.push({
       name: s.name,
@@ -1707,6 +1709,22 @@ export function computeRosterByTeam(
       sessions: s.sessions,
     });
     groups.set(s.team, list);
+  }
+
+  for (const t of season.teams) {
+    for (const memberName of t.members) {
+      if (seenNames.has(memberName)) continue;
+      seenNames.add(memberName);
+      const list = groups.get(t.id) ?? [];
+      list.push({
+        name: memberName,
+        team: t.id,
+        rank: 0,
+        effort: 0,
+        sessions: 0,
+      });
+      groups.set(t.id, list);
+    }
   }
 
   const teamOrder = (team: string) => {

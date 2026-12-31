@@ -76,8 +76,15 @@ class TestStravaDatesAndParsing(unittest.TestCase):
         self.assertEqual(scraper_config.get_multiplier("Run", "Wilco", 12.0, year=2026), 1.0)
         self.assertEqual(scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2026), 0.5)
         # Unknown future year falls back cleanly to latest configured season
-        self.assertEqual(scraper_config.get_team("Srikar", year=2099), "Srikar")
-        self.assertEqual(scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2099), 0.5)
+        latest_year = max(scraper_config.SEASONS.keys())
+        self.assertEqual(
+            scraper_config.get_team("Srikar", year=2099),
+            scraper_config.get_team("Srikar", year=latest_year),
+        )
+        self.assertEqual(
+            scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2099),
+            scraper_config.get_multiplier("Hike", "Ben", 15.0, year=latest_year),
+        )
 
         fake_2027 = {
             "year": 2027,
@@ -498,6 +505,43 @@ class TestDiscordEmbedsAndRouteMap(unittest.TestCase):
         swim_fields = {f["name"]: f["value"] for f in notifier._build_activity_embed(swim_act)["fields"]}
         self.assertEqual(swim_fields["Pace"], "2:00/100m")
         self.assertEqual(swim_fields["Effort"], "4.00")
+
+    def test_individual_2027_season_config_and_discord_embed(self):
+        self.assertTrue(scraper_config.is_team_season(2026))
+        self.assertFalse(scraper_config.is_team_season(2027))
+        self.assertEqual(scraper_config.get_team("Tommy", year=2027), "Solo")
+        self.assertEqual(scraper_config.get_multiplier("Hike", "Tommy", 12.0, year=2026), 0.5)
+        self.assertEqual(scraper_config.get_multiplier("Hike", "Tommy", 12.0, year=2027), 0.75)
+
+        notifier = DiscordNotifier(webhook_url="https://discord.com/api/webhooks/fake/tok")
+        solo_act = {
+            "first_name": "Tommy",
+            "team": "Solo",
+            "activity_type": "Run",
+            "title": "New Year's jog",
+            "activity_id": "22000000001",
+            "date": "1/1/2027",
+            "date_ymd": "2027-01-01",
+            "start_ts": 1798761600,
+            "distance_km": 5.0,
+            "effective_distance_km": 5.0,
+            "duration_min": 30.0,
+            "pace": 6.0,
+            "elevation": 0.0,
+        }
+        solo_embed = notifier._build_activity_embed(solo_act)
+        self.assertEqual(solo_embed["author"]["name"], "Run")
+        self.assertEqual(solo_embed["color"], 0x38BDF8)
+
+        # 2026 remains team-labeled
+        team_act = {
+            **solo_act,
+            "team": "Ravi",
+            "date": "12/31/2026",
+            "date_ymd": "2026-12-31",
+        }
+        team_embed = notifier._build_activity_embed(team_act)
+        self.assertEqual(team_embed["author"]["name"], "Team Ravi · Run")
 
     def test_discord_sends_multipart_when_route_poly_present(self):
         notifier = DiscordNotifier(webhook_url="https://discord.com/api/webhooks/fake/tok")

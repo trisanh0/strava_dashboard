@@ -16,6 +16,7 @@ from scraper.config import (
     get_team_color_hex,
     get_team_color_int,
     get_team_label,
+    is_team_season,
 )
 from scraper.route_map import render_route_map_png
 
@@ -117,10 +118,15 @@ class DiscordNotifier:
         else:
             iso_timestamp = datetime.now(timezone.utc).isoformat()
 
+        author_name = (
+            f"{team_label} · {activity_type}"
+            if is_team_season(activity_year)
+            else activity_type
+        )
         embed: Dict[str, Any] = {
             "color": color_int,
             "author": {
-                "name": f"{team_label} · {activity_type}",
+                "name": author_name,
                 "url": f"{DASHBOARD_URL.rstrip('/')}/#replay/{quote(first_name)}",
             },
             "title": title,
