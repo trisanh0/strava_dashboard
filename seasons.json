@@ -1,0 +1,71 @@
+{
+  "defaultYear": 2026,
+  "seasons": {
+    "2026": {
+      "year": 2026,
+      "start": "2026-01-01",
+      "end": "2026-12-31",
+      "groupDistanceGoal": 10000,
+      "routesFallback": "/routes-2026.json",
+      "teams": [
+        {
+          "id": "Srikar",
+          "label": "Team Srikar",
+          "shortLabel": "Srikar",
+          "color": {
+            "light": "#EA580C",
+            "dark": "#F97316"
+          },
+          "matrixRamp": {
+            "light": ["#ffedd5", "#fdba74", "#f97316", "#c2410c"],
+            "dark": ["#431407", "#9a3412", "#ea580c", "#fb923c"]
+          },
+          "mapRamp": {
+            "light": ["#fdba74", "#f97316", "#ea580c", "#9a3412"],
+            "dark": ["#9a3412", "#c2410c", "#ea580c", "#fb923c"]
+          },
+          "members": ["Srikar", "Wilco", "Trisan", "Jared", "Raymond", "Minnie", "Jinchien"]
+        },
+        {
+          "id": "Ravi",
+          "label": "Team Ravi",
+          "shortLabel": "Ravi",
+          "color": {
+            "light": "#2563EB",
+            "dark": "#3B82F6"
+          },
+          "matrixRamp": {
+            "light": ["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"],
+            "dark": ["#172554", "#1d4ed8", "#3b82f6", "#60a5fa"]
+          },
+          "mapRamp": {
+            "light": ["#93c5fd", "#3b82f6", "#2563eb", "#1e3a8a"],
+            "dark": ["#1e3a8a", "#1d4ed8", "#3b82f6", "#60a5fa"]
+          },
+          "members": ["Ravi", "Andy", "Scott", "Ben", "Tommy"]
+        }
+      ],
+      "multipliers": {
+        "Hike": 0.5,
+        "Ride": 0.3,
+        "Rowing": 0.75,
+        "Run": 1.0,
+        "Swim": 4.0,
+        "Walk": 0.2,
+        "Workout": 0.3
+      },
+      "timeBasedMultipliers": {},
+      "paceRules": {
+        "global": {},
+        "byAthlete": {
+          "Srikar": {
+            "Run": {
+              "threshold": 9.0,
+              "multiplier": 0.6
+            }
+          }
+        }
+      }
+    }
+  }
+}

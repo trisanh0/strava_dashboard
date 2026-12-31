@@ -12,10 +12,10 @@ Reference for scraping, Google Sheet syncing, Discord alerts, and team/multiplie
 - **Step summary**: When `GITHUB_STEP_SUMMARY` is set, runs write a Markdown summary with counts, error details, and any new (or dry-run) rows.
 - **Timezone**: `scraper/strava.py` converts timezone-aware ISO dates and relative timestamps to `Pacific/Auckland` (`tzdata` is listed in `scraper/requirements.txt`) so NZ morning runs stay on the correct calendar day.
 
-## Config Sync & Manual Deployment
+## Season Config & Deployment
 
-- **Dual config**: `TEAMS`, `MULTIPLIERS`, `SPECIAL_MULTIPLIERS`, and `DISCORD_IDS` live in both `scraper/config.py` and `apps_script/config.js`; keep both files in sync when rosters or rules change.
-- **Two deploy paths**: Pushing to `main` updates the GitHub Actions scraper automatically, whereas changes to `apps_script/*.js` must be manually pasted into the Google Sheet's Apps Script editor and redeployed as a Web App.
+- **Shared `seasons.json`**: `scraper/config.py` reads teams, sport multipliers, optional `timeBasedMultipliers`, and `paceRules` (both `global` and `byAthlete`, with optional `maxEffortPerHour` cap) per activity year from repo-root `seasons.json`, falling back to the latest configured season if an upcoming year is not yet present.
+- **No Apps Script redeploy for roster/rule changes**: Pushing to `main` updates the GitHub Actions scraper automatically. The active `apps_script/webhook.js` receiver only appends pre-computed rows posted by Python and does **not** read `apps_script/config.js` (which belongs to the retired `apps_script/main.js` OAuth poller). Only changes to `apps_script/webhook.js` itself require pasting and redeploying in Apps Script.
 
 ## Deduplication & Local Runs
 

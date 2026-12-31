@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from scraper import config as scraper_config
 from scraper import main as scraper_main
 from scraper.discord_notifier import send_failure_alert
 from scraper.sheet_sync import SheetSync, SheetSyncError
@@ -54,6 +55,65 @@ class TestStravaDatesAndParsing(unittest.TestCase):
             mock_dt.strptime.side_effect = datetime.strptime
             self.assertEqual(parse_relative_date("Today at 6:00 AM"), "1/1/2027")
             self.assertEqual(parse_relative_date("Yesterday at 9:00 PM"), "12/31/2026")
+
+    def test_parse_relative_date_dec_jan_rollover(self):
+        fixed_nz_now = datetime(2027, 1, 1, 6, 30, tzinfo=NZ_TZ)  # 2026-12-31 17:30 UTC
+        with patch("scraper.strava.datetime") as mock_dt:
+            mock_dt.now.return_value = fixed_nz_now
+            mock_dt.strptime.side_effect = datetime.strptime
+            self.assertEqual(parse_relative_date("Dec 31 at 6:00 PM"), "12/31/2026")
+            self.assertEqual(parse_relative_date("December 30 at 10:00 AM"), "12/30/2026")
+            self.assertEqual(parse_relative_date("Jan 1 at 6:00 AM"), "1/1/2027")
+            self.assertEqual(parse_relative_date("December 31, 2026 at 5:00 PM"), "12/31/2026")
+
+    def test_season_config_year_aware_and_caps(self):
+        # 2026 rules from seasons.json
+        self.assertEqual(scraper_config.get_team("Srikar", year=2026), "Srikar")
+        self.assertEqual(scraper_config.get_team("Ben", year=2026), "Ravi")
+        self.assertEqual(scraper_config.get_multiplier("Run", "Srikar", 12.0, year=2026), 0.6)
+        self.assertEqual(scraper_config.get_multiplier("Run", "Wilco", 12.0, year=2026), 1.0)
+        self.assertEqual(scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2026), 0.5)
+        # Unknown future year falls back cleanly to latest configured season
+        self.assertEqual(scraper_config.get_team("Srikar", year=2099), "Srikar")
+        self.assertEqual(scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2099), 0.5)
+
+        fake_2027 = {
+            "year": 2027,
+            "start": "2027-01-01",
+            "end": "2027-12-31",
+            "groupDistanceGoal": 10000,
+            "teams": [
+                {"id": "Ben", "members": ["Ben", "Wilco"]},
+                {"id": "Trisan", "members": ["Trisan", "Srikar"]},
+            ],
+            "multipliers": {"Run": 1.0, "Hike": 0.75, "WeightTraining": 0.0},
+            "timeBasedMultipliers": {"WeightTraining": 1.25},
+            "paceRules": {
+                "global": {
+                    "Run": {"threshold": 9.0, "multiplier": 0.5, "maxEffortPerHour": 1.5}
+                },
+                "byAthlete": {},
+            },
+        }
+        with patch.dict(scraper_config.SEASONS, {2027: fake_2027}, clear=False):
+            self.assertEqual(scraper_config.get_team("Srikar", year=2027), "Trisan")
+            self.assertEqual(scraper_config.get_team("Wilco", year=2027), "Ben")
+            self.assertEqual(scraper_config.get_multiplier("Hike", "Ben", 15.0, year=2027), 0.75)
+            # Slow tournament run: 24 km * 0.5 = 12.0, capped at 7 h * 1.5 = 10.5
+            self.assertEqual(
+                scraper_config.get_effective_distance(24.0, "Run", "Srikar", 17.5, duration_min=420.0, year=2027),
+                10.5,
+            )
+            # Normal 5 km run (28 min, 5.6 min/km): unaffected
+            self.assertEqual(
+                scraper_config.get_effective_distance(5.0, "Run", "Trisan", 5.6, duration_min=28.0, year=2027),
+                5.0,
+            )
+            # Time-based fallback for WeightTraining: 90 min = 1.5 h * 1.25 = 1.88
+            self.assertEqual(
+                scraper_config.get_effective_distance(0.0, "WeightTraining", "Srikar", 0.0, duration_min=90.0, year=2027),
+                1.88,
+            )
 
     def test_unique_id_stability_for_activity_and_group_activity(self):
         scraper = StravaClubScraper(session_cookie="dummy")

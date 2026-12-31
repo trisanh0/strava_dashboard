@@ -63,7 +63,21 @@ class DiscordNotifier:
         pace = act["pace"]
         elevation = act["elevation"]
         team = act["team"]
-        multiplier = get_multiplier(activity_type, first_name, pace)
+        activity_year = None
+        ymd = str(act.get("date_ymd") or "")
+        if len(ymd) >= 4 and ymd[:4].isdigit():
+            activity_year = int(ymd[:4])
+        else:
+            raw_date = str(act.get("date") or "")
+            if "/" in raw_date:
+                tail = raw_date.rsplit("/", 1)[-1].strip()
+                if len(tail) == 4 and tail.isdigit():
+                    activity_year = int(tail)
+        base_mult = get_multiplier(activity_type, first_name, pace, year=activity_year)
+        if dist > 0 and eff_dist < round(dist * base_mult, 2):
+            multiplier = eff_dist / dist
+        else:
+            multiplier = base_mult
 
         discord_id = DISCORD_IDS.get(first_name, "")
         mention = f"<@{discord_id}>" if discord_id else first_name

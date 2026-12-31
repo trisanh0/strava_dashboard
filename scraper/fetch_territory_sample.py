@@ -116,9 +116,17 @@ def extract_candidates(entries: List[Dict[str, Any]]) -> tuple[List[Dict[str, An
             first_name = to_title_case(raw_name)
             atype = act.get("type") or "Workout"
             parsed = parse_stats_array(act.get("stats") or [], act.get("elapsedTime"))
-            team = get_team(first_name)
-            eff = get_effective_distance(parsed["distance_km"], atype, first_name, parsed["pace"])
             date_ymd = iso_to_nz_ymd(act.get("startDate") or "")
+            act_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else None
+            team = get_team(first_name, year=act_year)
+            eff = get_effective_distance(
+                parsed["distance_km"],
+                atype,
+                first_name,
+                parsed["pace"],
+                duration_min=parsed["duration_min"],
+                year=act_year,
+            )
 
             seen_ids.add(aid)
             candidates.append(
@@ -145,9 +153,17 @@ def extract_candidates(entries: List[Dict[str, Any]]) -> tuple[List[Dict[str, An
                 raw_name = ga.get("athlete_firstname") or (ga.get("athlete_name") or "").split(" ")[0]
                 first_name = to_title_case(raw_name)
                 parsed = parse_stats_array(ga.get("stats") or [], ga.get("elapsed_time"))
-                team = get_team(first_name)
-                eff = get_effective_distance(parsed["distance_km"], atype, first_name, parsed["pace"])
                 date_ymd = iso_to_nz_ymd(ga.get("start_date") or ga.get("start_date_local") or "")
+                act_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else None
+                team = get_team(first_name, year=act_year)
+                eff = get_effective_distance(
+                    parsed["distance_km"],
+                    atype,
+                    first_name,
+                    parsed["pace"],
+                    duration_min=parsed["duration_min"],
+                    year=act_year,
+                )
 
                 seen_ids.add(aid)
                 candidates.append(

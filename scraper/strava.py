@@ -134,13 +134,22 @@ def parse_relative_date(date_text: str) -> str:
     # Format like "August 30, 2026 at 11:34" or "Aug 30 at 11:34"
     try:
         cleaned = re.sub(r"\s+at\s+.*", "", date_text.strip())
-        for fmt in ["%B %d, %Y", "%B %d", "%b %d, %Y", "%b %d"]:
+        for fmt in ("%B %d, %Y", "%b %d, %Y"):
             try:
                 dt = datetime.strptime(cleaned, fmt)
-                if dt.year == 1900:
-                    dt = dt.replace(year=now.year)
                 return f"{dt.month}/{dt.day}/{dt.year}"
-            except Exception:
+            except ValueError:
+                continue
+        for fmt in ("%B %d, %Y", "%b %d, %Y"):
+            try:
+                dt = datetime.strptime(f"{cleaned}, {now.year}", fmt)
+                if dt.date() > (now + timedelta(days=1)).date():
+                    try:
+                        dt = dt.replace(year=now.year - 1)
+                    except ValueError:
+                        dt = dt.replace(year=now.year - 1, day=28)
+                return f"{dt.month}/{dt.day}/{dt.year}"
+            except ValueError:
                 continue
     except Exception:
         pass
@@ -367,15 +376,20 @@ class StravaClubScraper:
                     if pace == 0.0 and dist_km > 0 and duration_min > 0:
                         pace = round(duration_min / dist_km, 2)
 
-                    team = get_team(first_name)
-                    eff_dist = get_effective_distance(dist_km, activity_type, first_name, pace)
+                    formatted_date = format_date_mm_dd_yyyy(date_str)
+                    start_ts, date_ymd = _parse_date_ts_and_ymd(date_str, formatted_date)
+                    activity_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else None
+
+                    team = get_team(first_name, year=activity_year)
+                    eff_dist = get_effective_distance(
+                        dist_km, activity_type, first_name, pace,
+                        duration_min=duration_min, year=activity_year,
+                    )
 
                     athlete_key = f"{first_name}_{last_name[0].upper()}." if last_name else first_name
                     dist_meters = int(round(dist_km * 1000))
                     duration_sec = int(round(duration_min * 60))
                     unique_id = f"{athlete_key}_{dist_meters}_{duration_sec}_{title}".replace(" ", "_")
-                    formatted_date = format_date_mm_dd_yyyy(date_str)
-                    start_ts, date_ymd = _parse_date_ts_and_ymd(date_str, formatted_date)
 
                     activities.append({
                         "unique_id": unique_id,
@@ -407,12 +421,17 @@ class StravaClubScraper:
                 elevation = clean_number(str(item.get("elevation_gain", 0)))
 
                 pace = round(duration_min / dist_km, 2) if dist_km > 0 else 0.0
-                team = get_team(first_name)
-                eff_dist = get_effective_distance(dist_km, activity_type, first_name, pace)
 
                 date_str = item.get("start_date_local") or item.get("start_date") or ""
                 formatted_date = format_date_mm_dd_yyyy(date_str)
                 start_ts, date_ymd = _parse_date_ts_and_ymd(date_str, formatted_date)
+                activity_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else None
+
+                team = get_team(first_name, year=activity_year)
+                eff_dist = get_effective_distance(
+                    dist_km, activity_type, first_name, pace,
+                    duration_min=duration_min, year=activity_year,
+                )
                 athlete_key = f"{first_name}_{last_name[0].upper()}." if last_name else first_name
                 dist_meters = int(round(dist_km * 1000))
                 duration_sec = int(round(duration_min * 60))
@@ -539,13 +558,17 @@ class StravaClubScraper:
                 elif duration_min == 0.0 and dist_km > 0 and pace > 0:
                     duration_min = round(dist_km * pace, 2)
 
-                team = get_team(first_name)
-                eff_dist = get_effective_distance(dist_km, activity_type, first_name, pace)
-
                 # 5. Date / Time
                 time_elem = card.select_one("[data-testid='date_at_time'], time, .timestamp")
                 date_str = parse_relative_date(time_elem.get_text(strip=True) if time_elem else "")
                 start_ts, date_ymd = _parse_date_ts_and_ymd("", date_str)
+                activity_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else None
+
+                team = get_team(first_name, year=activity_year)
+                eff_dist = get_effective_distance(
+                    dist_km, activity_type, first_name, pace,
+                    duration_min=duration_min, year=activity_year,
+                )
 
                 athlete_key = f"{first_name}_{last_name[0].upper()}." if last_name else first_name
                 dist_meters = int(round(dist_km * 1000))

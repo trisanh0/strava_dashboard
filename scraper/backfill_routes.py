@@ -157,9 +157,15 @@ def parse_interval_entries(
 
             atype = act.get("type") or "Workout"
             parsed_stats = parse_stats_array(act.get("stats") or [], act.get("elapsedTime"))
-            team = get_team(target_name)
+            act_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else year
+            team = get_team(target_name, year=act_year)
             effort = get_effective_distance(
-                parsed_stats["distance_km"], atype, target_name, parsed_stats["pace"]
+                parsed_stats["distance_km"],
+                atype,
+                target_name,
+                parsed_stats["pace"],
+                duration_min=parsed_stats["duration_min"],
+                year=act_year,
             )
             seen_ids.add(aid)
             candidates.append(
@@ -202,9 +208,15 @@ def parse_interval_entries(
                     continue
 
                 parsed_stats = parse_stats_array(ga.get("stats") or [], ga.get("elapsed_time"))
-                team = get_team(target_name)
+                act_year = int(date_ymd[:4]) if len(date_ymd) >= 4 and date_ymd[:4].isdigit() else year
+                team = get_team(target_name, year=act_year)
                 effort = get_effective_distance(
-                    parsed_stats["distance_km"], atype, target_name, parsed_stats["pace"]
+                    parsed_stats["distance_km"],
+                    atype,
+                    target_name,
+                    parsed_stats["pace"],
+                    duration_min=parsed_stats["duration_min"],
+                    year=act_year,
                 )
                 seen_ids.add(aid)
                 candidates.append(

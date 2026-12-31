@@ -1,8 +1,41 @@
+import json
 import os
+from pathlib import Path
+from typing import Any, Dict, Optional
 from dotenv import load_dotenv
 
 # Load environment variables from .env if present
 load_dotenv()
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SEASONS_CONFIG_PATH = REPO_ROOT / "seasons.json"
+
+
+def _load_seasons_file() -> tuple[int, Dict[int, Dict[str, Any]]]:
+    with SEASONS_CONFIG_PATH.open("r", encoding="utf-8") as f:
+        raw = json.load(f)
+    default_year = int(raw["defaultYear"])
+    seasons: Dict[int, Dict[str, Any]] = {}
+    for key, cfg in (raw.get("seasons") or {}).items():
+        yr = int(cfg.get("year") or key)
+        seasons[yr] = cfg
+    if not seasons:
+        raise ValueError(f"No seasons configured in {SEASONS_CONFIG_PATH}")
+    if default_year not in seasons:
+        default_year = max(seasons.keys())
+    return default_year, seasons
+
+
+DEFAULT_SEASON_YEAR, SEASONS = _load_seasons_file()
+
+
+def get_season_config(year: Optional[int] = None) -> Dict[str, Any]:
+    """Returns the season config for `year`, falling back to the highest configured year."""
+    if year is not None and year in SEASONS:
+        return SEASONS[year]
+    if year is None and DEFAULT_SEASON_YEAR in SEASONS:
+        return SEASONS[DEFAULT_SEASON_YEAR]
+    return SEASONS[max(SEASONS.keys())]
 
 # Strava Config
 STRAVA_CLUB_ID = os.getenv("STRAVA_CLUB_ID") or "1346373"
@@ -26,32 +59,12 @@ SHEET_CSV_URL = (
 # Polling Interval (in minutes)
 POLL_INTERVAL_MINUTES = int(os.getenv("POLL_INTERVAL_MINUTES", "60"))
 
-# Teams
-TEAMS = {
-    "Srikar": ["Srikar", "Wilco", "Trisan", "Jared", "Raymond", "Minnie", "Jinchien"],
-    "Ravi": ["Ravi", "Andy", "Scott", "Ben", "Tommy"]
-}
+_default_season = get_season_config(DEFAULT_SEASON_YEAR)
 
-# Multipliers
-MULTIPLIERS = {
-    "Hike": 0.5,
-    "Ride": 0.3,
-    "Rowing": 0.75,
-    "Run": 1.0,
-    "Swim": 4.0,
-    "Walk": 0.2,
-    "Workout": 0.3
-}
-
-# Special Multiplier Rules (e.g. Srikar pace threshold)
-SPECIAL_MULTIPLIERS = {
-    "Srikar": {
-        "Run": {
-            "threshold": 9.0,  # pace > 9.0 min/km
-            "multiplier": 0.6
-        }
-    }
-}
+# Backwards-compatible constants derived from default season in seasons.json
+TEAMS = {t["id"]: list(t["members"]) for t in _default_season["teams"]}
+MULTIPLIERS = dict(_default_season["multipliers"])
+SPECIAL_MULTIPLIERS = (_default_season.get("paceRules") or {}).get("byAthlete") or {}
 
 # Discord User IDs for @mentions
 DISCORD_IDS = {
@@ -116,29 +129,78 @@ def to_title_case(s: str) -> str:
     return s.strip().capitalize()
 
 
-def get_team(first_name: str) -> str:
-    """Finds team for athlete by first name."""
+def get_team(first_name: str, year: Optional[int] = None) -> str:
+    """Finds team for athlete by first name for the given season year."""
     name = to_title_case(first_name)
-    for team_name, members in TEAMS.items():
+    season = get_season_config(year)
+    for team in season.get("teams") or []:
+        members = team.get("members") or []
         if any(m.lower() == name.lower() for m in members):
-            return team_name
+            return str(team["id"])
     return "Other"
 
 
-def get_multiplier(activity_type: str, first_name: str, pace: float) -> float:
-    """Calculates effort multiplier based on activity type, athlete, and pace rules."""
+def _find_pace_rule(
+    activity_type: str, first_name: str, season: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """Find per-athlete pace rule override, falling back to global pace rule for the sport."""
     name = to_title_case(first_name)
-    if name in SPECIAL_MULTIPLIERS and activity_type in SPECIAL_MULTIPLIERS[name]:
-        rule = SPECIAL_MULTIPLIERS[name][activity_type]
-        if pace > rule["threshold"]:
-            return rule["multiplier"]
-    return MULTIPLIERS.get(activity_type, 0.0)
+    pace_rules = season.get("paceRules") or {}
+    by_athlete = pace_rules.get("byAthlete") or {}
+    athlete_rules = by_athlete.get(name) or {}
+    if activity_type in athlete_rules:
+        return athlete_rules[activity_type]
+    global_rules = pace_rules.get("global") or {}
+    if activity_type in global_rules:
+        return global_rules[activity_type]
+    return None
 
 
-def get_effective_distance(dist_km: float, activity_type: str, first_name: str, pace: float) -> float:
-    """Calculates effective weighted distance."""
-    mult = get_multiplier(activity_type, first_name, pace)
-    return round(dist_km * mult, 2)
+def get_multiplier(
+    activity_type: str, first_name: str, pace: float, year: Optional[int] = None
+) -> float:
+    """Calculates effort multiplier based on activity type, athlete, pace rules, and season."""
+    season = get_season_config(year)
+    rule = _find_pace_rule(activity_type, first_name, season)
+    if rule and pace > float(rule["threshold"]):
+        return float(rule["multiplier"])
+    multipliers = season.get("multipliers") or {}
+    return float(multipliers.get(activity_type, 0.0))
+
+
+def get_effective_distance(
+    dist_km: float,
+    activity_type: str,
+    first_name: str,
+    pace: float,
+    duration_min: Optional[float] = None,
+    year: Optional[int] = None,
+) -> float:
+    """Calculates effective weighted distance, applying optional pace caps and time-based rates."""
+    season = get_season_config(year)
+    mult = get_multiplier(activity_type, first_name, pace, year=year)
+    effort = dist_km * mult
+
+    rule = _find_pace_rule(activity_type, first_name, season)
+    if rule and pace > float(rule["threshold"]):
+        max_per_hour = rule.get("maxEffortPerHour")
+        if max_per_hour is not None and float(max_per_hour) > 0:
+            if duration_min is not None and duration_min > 0:
+                hours = duration_min / 60.0
+            elif dist_km > 0 and pace > 0:
+                hours = (dist_km * pace) / 60.0
+            else:
+                hours = 0.0
+            if hours > 0:
+                effort = min(effort, hours * float(max_per_hour))
+
+    if effort == 0.0:
+        time_rates = season.get("timeBasedMultipliers") or {}
+        rate = time_rates.get(activity_type)
+        if rate is not None and duration_min is not None and duration_min > 0:
+            effort = (duration_min / 60.0) * float(rate)
+
+    return round(effort, 2)
 
 
 def format_duration(decimal_minutes: float) -> str:
