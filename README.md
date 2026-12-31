@@ -4,7 +4,7 @@ Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 
 ## Architecture
 
-- **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 2 hours to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, sync `3 m` RDP GPS polylines to Cloudflare D1 (`/api/routes/ingest`), and post team-colored Discord embeds with rendered dark-mode route mini-maps (`scraper/route_map.py`).
+- **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 30 minutes during NZ daytime and every 2 hours overnight to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, sync `3 m` RDP GPS polylines to Cloudflare D1 (`/api/routes/ingest`), and post team-colored Discord embeds with rendered dark-mode route mini-maps (`scraper/route_map.py`).
 - **Web App (`web/`, `wrangler.jsonc`, `db/`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev` with Home, Overview, Year in Review, Head-to-Head, Map (Territory, Heatmap, Fog of World), and Activities views. Proxies the published Google Sheet CSV via edge-cached `/api/sheet` and serves GPS routes from D1 via `/api/routes?year=YYYY`.
 - **Legacy Streamlit App (`streamlit_dashboard/`)**: Original Python dashboard running on Streamlit Community Cloud in parallel until retired.
 
@@ -32,4 +32,4 @@ Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 ## Deployment
 
 - **Cloudflare Workers**: Auto-deploys on push to `main` using root `wrangler.jsonc` (build: `cd web && npm ci && npm run build`, deploy: `npx wrangler deploy`).
-- **GitHub Actions**: Runs `.github/workflows/strava-scraper.yml` every 2 hours (`0 */2 * * *`) using repository secrets (`STRAVA_SESSION_COOKIE`, `SHEET_WEBHOOK_URL`, `DISCORD_WEBHOOK_URL`, `WEBHOOK_SECRET_KEY`, `ROUTES_INGEST_TOKEN`, and optional `ALERT_WEBHOOK_URL`) and variables (`STRAVA_CLUB_ID`, `ROUTES_INGEST_URL`). Only changes to `apps_script/webhook.js` itself require pasting into the Google Sheet's Apps Script editor and redeploying manually.
+- **GitHub Actions**: Runs `.github/workflows/strava-scraper.yml` every 30 minutes during NZ daytime (`13,43 17-23,0-10 * * *`) and every 2 hours overnight (`13 12,14,16 * * *`) using repository secrets (`STRAVA_SESSION_COOKIE`, `SHEET_WEBHOOK_URL`, `DISCORD_WEBHOOK_URL`, `WEBHOOK_SECRET_KEY`, `ROUTES_INGEST_TOKEN`, and optional `ALERT_WEBHOOK_URL`) and variables (`STRAVA_CLUB_ID`, `ROUTES_INGEST_URL`). Only changes to `apps_script/webhook.js` itself require pasting into the Google Sheet's Apps Script editor and redeploying manually.

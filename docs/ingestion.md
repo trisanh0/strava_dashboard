@@ -2,7 +2,7 @@ Reference for scraping, Google Sheet syncing, Discord alerts, and team/multiplie
 
 ## Active Pipeline vs. Legacy Files
 
-- **Scheduled scrape**: `.github/workflows/strava-scraper.yml` runs `python scraper/main.py --once` every 2 hours (`0 */2 * * *`) using `STRAVA_SESSION_COOKIE`, plus a manual `workflow_dispatch` with a `dry_run` boolean input. GitHub pauses scheduled workflows after 60 days without commits; re-enable it in the Actions tab if paused.
+- **Scheduled scrape**: `.github/workflows/strava-scraper.yml` runs `python scraper/main.py --once` every 30 minutes during NZ daytime (`13,43 17-23,0-10 * * *`) and every 2 hours overnight (`13 12,14,16 * * *`) using `STRAVA_SESSION_COOKIE`, plus a manual `workflow_dispatch` with a `dry_run` boolean input. GitHub pauses scheduled workflows after 60 days without commits; re-enable it in the Actions tab if paused.
 - **Sync & alerts**: `SheetSync` (`scraper/sheet_sync.py`) reads existing IDs from `apps_script/webhook.js` (`doGet?action=get_ids`, falling back to the published CSV) and posts new rows via `doPost`. For `addedIds` confirmed by the webhook, `scraper/main.py` runs non-blocking GPS route sync first (attaching `route_poly` from `routes_by_id`), then `DiscordNotifier` (`scraper/discord_notifier.py`) posts team-colored activity embeds (`DISCORD_WEBHOOK_URL`) with rendered `640×260` Esri dark-canvas route PNGs via `scraper/route_map.py` (`Pillow` in `scraper/requirements.txt`) as `attachment://route.png`, falling back to plain JSON when no GPS route exists. Operational errors go only to optional `ALERT_WEBHOOK_URL`.
 - **Apps Script status**: `apps_script/webhook.js` is the active Sheet receiver; `apps_script/main.js` and `apps_script/auth.js` belong to the retired Apps Script OAuth poller.
 
