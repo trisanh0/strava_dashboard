@@ -5,7 +5,7 @@ Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 ## Architecture
 
 - **Scraper (`scraper/`, `apps_script/webhook.js`, `.github/workflows/strava-scraper.yml`)**: Scheduled GitHub Actions runs `scraper/main.py --once` every 30 minutes during NZ daytime and every 2 hours overnight to scrape the Strava club feed, append new activities to Google Sheets via `apps_script/webhook.js`, sync `3 m` RDP GPS polylines to Cloudflare D1 (`/api/routes/ingest`), and post team-colored Discord embeds with rendered dark-mode route mini-maps (`scraper/route_map.py`).
-- **Web App (`web/`, `wrangler.jsonc`, `db/`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev` with Home, Overview, Year in Review, Head-to-Head, Map (Territory, Heatmap, Fog of World), and Activities views. Proxies the published Google Sheet CSV via edge-cached `/api/sheet` and serves GPS routes from D1 via `/api/routes?year=YYYY`.
+- **Web App (`web/`, `wrangler.jsonc`, `db/`)**: Primary React dashboard deployed on Cloudflare Workers at `https://strava-dashboard.trisanhuynh.workers.dev` with Home, Overview, Map (seasonal Territory + all-time Heatmap and Fog of World), Head-to-Head, Activities, and `2026 in Review` views. Proxies the published Google Sheet CSV via edge-cached `/api/sheet` and serves GPS routes from D1 via `/api/routes?year=YYYY|all`.
 - **Legacy Streamlit App (`streamlit_dashboard/`)**: Original Python dashboard running on Streamlit Community Cloud in parallel until retired.
 
 ## Local Development
@@ -25,7 +25,7 @@ Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 
 ## Configuration
 
-- **Shared season config (`seasons.json`)**: Repo-root `seasons.json` is the single source of truth for season dates, group distance goals, team IDs/labels/colors/rosters, sport multipliers, optional `timeBasedMultipliers`, and `paceRules` (`global` and `byAthlete`, with optional `maxEffortPerHour` cap). It is read directly by both `scraper/` and `web/`. Adding a new season entry automatically enables the header season switcher once `2+` seasons are configured.
+- **Shared season config (`seasons.json`)**: Repo-root `seasons.json` is the single source of truth for season dates, group distance goals, team IDs/labels/colors/rosters, sport multipliers, optional `timeBasedMultipliers`, and `paceRules` (`global` and `byAthlete`, with optional `maxEffortPerHour` cap). It is read directly by both `scraper/` and `web/`. The web app auto-selects the active season from `Pacific/Auckland` via `getActiveSeasonYear()` (falling back to `defaultYear`), uses `reviewYear` for the `YYYY in Review` tab, and renders seasons with fewer than 2 teams in pre-draft individual mode.
 - **Discord metadata**: `DISCORD_IDS` and activity notification phrases live in `scraper/config.py`.
 - **Apps Script**: The active `apps_script/webhook.js` receiver only appends pre-computed rows sent by Python and does **not** read `apps_script/config.js` — roster, color, and multiplier updates require no manual Apps Script redeploy.
 
