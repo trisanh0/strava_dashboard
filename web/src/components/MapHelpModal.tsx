@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 interface MapHelpModalProps {
@@ -21,9 +22,9 @@ export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
       className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg)]/80 p-4 backdrop-blur-sm"
       role="dialog"
@@ -32,7 +33,7 @@ export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
       onClick={onClose}
     >
       <div
-        className="animate-modal-pop relative max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-6"
+        className="animate-modal-pop relative max-h-[85vh] max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -108,6 +109,7 @@ export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
           </section>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
 import { MapHelpModal } from "../components/MapHelpModal";
@@ -41,17 +41,18 @@ export function TerritoryView({
 
   const [viewMode, setViewMode] = useState<MapViewMode>("territory");
   const [territoryRule, setTerritoryRule] = useState<TerritoryRule>("turf_visits");
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
-  const monthInitializedRef = useRef(false);
+  const [selectedMonth, setSelectedMonth] = useState<string | "all" | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const handleCloseHelp = useCallback(() => setHelpOpen(false), []);
   const [heatmapColorMode, setHeatmapColorMode] = useState<"teams" | "everyone">("teams");
   const [fogBasemap, setFogBasemap] = useState<"satellite" | "map">("satellite");
   const [filterAthlete, setFilterAthlete] = useState<string | null>(null);
   const [filterTeam, setFilterTeam] = useState<string | null>(null);
-  const [mapReady, setMapReady] = useState(false);
+  const [readyMap, setReadyMap] = useState<maplibregl.Map | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const cameraRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
   const activeMonthBtnRef = useRef<HTMLButtonElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fogDrawParamsRef = useRef<{
@@ -78,13 +79,12 @@ export function TerritoryView({
         if (!active) return;
         setDataset(data);
         setError(null);
+        setLoading(false);
       })
       .catch((err) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Failed to load territory data.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        setLoading(false);
       });
     return () => {
       active = false;
@@ -101,22 +101,20 @@ export function TerritoryView({
     [dataset, territoryRule],
   );
 
-  // Default Territory view to the latest active month once dataset loads
-  useEffect(() => {
-    if (!monthlySummary || monthInitializedRef.current) return;
-    monthInitializedRef.current = true;
-    setSelectedMonth(monthlySummary.latestActiveMonth);
-  }, [monthlySummary]);
+  const resolvedMonth =
+    selectedMonth === "all"
+      ? null
+      : (selectedMonth ?? monthlySummary?.latestActiveMonth ?? null);
 
   // Keep the active month pill scrolled into view on narrow screens
   useEffect(() => {
-    if (viewMode === "territory" && selectedMonth && activeMonthBtnRef.current) {
+    if (viewMode === "territory" && resolvedMonth && activeMonthBtnRef.current) {
       activeMonthBtnRef.current.scrollIntoView({
         inline: "nearest",
         block: "nearest",
       });
     }
-  }, [viewMode, selectedMonth]);
+  }, [viewMode, resolvedMonth]);
 
   const effectiveMode: TerritoryMode =
     viewMode === "heatmap" && datasetHasRoutes
@@ -125,7 +123,7 @@ export function TerritoryView({
         ? "fog"
         : territoryRule;
 
-  const activeMonthFilter = viewMode === "territory" ? selectedMonth : null;
+  const activeMonthFilter = viewMode === "territory" ? resolvedMonth : null;
 
   const state = useMemo(
     () =>
@@ -154,17 +152,20 @@ export function TerritoryView({
     ? "https://tiles.openfreemap.org/styles/dark"
     : "https://tiles.openfreemap.org/styles/positron";
 
-  // Initialize MapLibre instance (re-created only on theme switch)
+  const canMountMap = !loading && !error && Boolean(dataset) && Boolean(state);
+
+  // Initialize MapLibre instance (re-created only on theme switch or container remount)
   useEffect(() => {
     const el = mapContainerRef.current;
-    if (!el || !dataset) return;
+    if (!el || !canMountMap) return;
 
-    setMapReady(false);
+    let cancelled = false;
+    setReadyMap(null);
     const map = new maplibregl.Map({
       container: el,
       style: styleUrl,
-      center: [174.7633, -36.8485],
-      zoom: 10.6,
+      center: cameraRef.current?.center ?? [174.7633, -36.8485],
+      zoom: cameraRef.current?.zoom ?? 10.6,
       pitch: 0,
       bearing: 0,
       attributionControl: { compact: true },
@@ -300,6 +301,7 @@ export function TerritoryView({
     });
 
     map.on("load", () => {
+      if (cancelled) return;
       map.addSource("esri-satellite", {
         type: "raster",
         tiles: [
@@ -567,10 +569,13 @@ export function TerritoryView({
         popup.remove();
       });
 
-      setMapReady(true);
+      setReadyMap(map);
     });
 
     return () => {
+      cancelled = true;
+      const c = map.getCenter();
+      cameraRef.current = { center: [c.lng, c.lat], zoom: map.getZoom() };
       map.off("render", drawFog);
       fogCanvas.remove();
       fogCanvasRef.current = null;
@@ -578,20 +583,21 @@ export function TerritoryView({
       ro.disconnect();
       map.remove();
       mapRef.current = null;
-      setMapReady(false);
+      setReadyMap(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [styleUrl, isDark, Boolean(dataset)]);
+  }, [styleUrl, isDark, canMountMap]);
 
   // Update GeoJSON sources, layer visibility, and smooth canvas fog params whenever data/mode changes
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady || !state || !map.isStyleLoaded()) return;
+    const map = readyMap;
+    if (!map || map !== mapRef.current || !state) return;
 
     const hexSrc = map.getSource("territory-hexes") as maplibregl.GeoJSONSource | undefined;
+    if (!hexSrc) return;
     const routesSrc = map.getSource("territory-routes") as maplibregl.GeoJSONSource | undefined;
     const fogSrc = map.getSource("territory-fog") as maplibregl.GeoJSONSource | undefined;
-    hexSrc?.setData(state.hexGeoJson);
+    hexSrc.setData(state.hexGeoJson);
     routesSrc?.setData(state.routesGeoJson);
     fogSrc?.setData(state.fogMaskGeoJson ?? EMPTY_FC);
 
@@ -632,12 +638,12 @@ export function TerritoryView({
         duration: 0,
       });
     }
-  }, [mapReady, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap]);
+  }, [readyMap, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap]);
 
   // Update Heatmap route palette when switching between Teams and Everyone
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady || !map.isStyleLoaded()) return;
+    const map = readyMap;
+    if (!map || map !== mapRef.current) return;
     if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
 
     if (heatmapColorMode === "everyone") {
@@ -688,7 +694,7 @@ export function TerritoryView({
         isDark ? 0.42 : 0.36,
       ]);
     }
-  }, [mapReady, isDark, heatmapColorMode, srikarColor, raviColor, fogEdgeColor]);
+  }, [readyMap, isDark, heatmapColorMode, srikarColor, raviColor, fogEdgeColor]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -899,9 +905,9 @@ export function TerritoryView({
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <button
                     type="button"
-                    onClick={() => setSelectedMonth(null)}
+                    onClick={() => setSelectedMonth("all")}
                     className={`shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      selectedMonth === null
+                      resolvedMonth === null
                         ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
                         : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
                     }`}
@@ -909,7 +915,7 @@ export function TerritoryView({
                     All {datasetYear}
                   </button>
                   {monthlySummary.rounds.map((round) => {
-                    const active = selectedMonth === round.month;
+                    const active = resolvedMonth === round.month;
                     const disabled = round.activitiesCount === 0;
                     const dotColor =
                       round.winner === "Srikar"
@@ -1354,7 +1360,7 @@ export function TerritoryView({
         </Card>
       </div>
 
-      <MapHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <MapHelpModal open={helpOpen} onClose={handleCloseHelp} />
     </div>
   );
 }
