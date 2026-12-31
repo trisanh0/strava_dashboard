@@ -6,5 +6,13 @@
     "directory": "./web/dist",
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sleep-comp-db",
+      "database_id": "7092c6cd-665b-41fc-9dc3-8609cb1fc3b2",
+      "migrations_dir": "db/migrations"
+    }
+  ]
 }

@@ -1,3 +1,4 @@
+import { COMPETITION_YEAR } from "./constants";
 import type { Activity } from "./data";
 
 export interface LightRouteActivity {
@@ -71,44 +72,59 @@ export function decodePolyline(encoded: string): [number, number][] {
 
 let cachedPromise: Promise<LightRouteActivity[] | null> | null = null;
 
+export function invalidateLightRoutesCache(): void {
+  cachedPromise = null;
+}
+
+async function fetchRoutesJson(url: string): Promise<RawRoutesPayload | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return null;
+    const ct = res.headers.get("content-type") ?? "";
+    if (!ct.toLowerCase().includes("json")) return null;
+    const payload = (await res.json()) as RawRoutesPayload;
+    return Array.isArray(payload.activities) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Load lightweight polyline route previews without pulling h3-js or maplibre-gl.
- * Silently resolves to null when /routes-2026.json is absent or invalid.
+ * Prefers /api/routes?year={COMPETITION_YEAR}, falling back to /routes-{COMPETITION_YEAR}.json.
+ * Silently resolves to null when neither is available.
  */
-export function loadLightRoutes(): Promise<LightRouteActivity[] | null> {
+export function loadLightRoutes(forceRefresh = false): Promise<LightRouteActivity[] | null> {
+  if (forceRefresh) {
+    cachedPromise = null;
+  }
   if (cachedPromise) return cachedPromise;
 
   cachedPromise = (async () => {
-    try {
-      const res = await fetch("/routes-2026.json", { cache: "no-store" });
-      if (!res.ok) return null;
-      const ct = res.headers.get("content-type") ?? "";
-      if (!ct.toLowerCase().includes("json")) return null;
-      const payload = (await res.json()) as RawRoutesPayload;
-      const raw = payload.activities;
-      if (!Array.isArray(raw)) return null;
+    const apiUrl = `/api/routes?year=${COMPETITION_YEAR}${forceRefresh ? "&refresh=1" : ""}`;
+    const payload =
+      (await fetchRoutesJson(apiUrl)) ??
+      (await fetchRoutesJson(`/routes-${COMPETITION_YEAR}.json`));
+    if (!payload?.activities) return null;
 
-      const out: LightRouteActivity[] = [];
-      for (const a of raw) {
-        if (!a || !a.poly || !a.name || !a.dateStr) continue;
-        out.push({
-          id: String(a.id ?? ""),
-          name: String(a.name),
-          team: String(a.team ?? ""),
-          type: String(a.type ?? "Workout"),
-          title: String(a.title ?? ""),
-          dateStr: String(a.dateStr),
-          startTs: Number(a.startTs) || 0,
-          distanceKm: Number(a.distanceKm) || 0,
-          effort: Number(a.effort) || 0,
-          bbox: a.bbox,
-          poly: a.poly,
-        });
-      }
-      return out;
-    } catch {
-      return null;
+    const out: LightRouteActivity[] = [];
+    for (const a of payload.activities) {
+      if (!a || !a.poly || !a.name || !a.dateStr) continue;
+      out.push({
+        id: String(a.id ?? ""),
+        name: String(a.name),
+        team: String(a.team ?? ""),
+        type: String(a.type ?? "Workout"),
+        title: String(a.title ?? ""),
+        dateStr: String(a.dateStr),
+        startTs: Number(a.startTs) || 0,
+        distanceKm: Number(a.distanceKm) || 0,
+        effort: Number(a.effort) || 0,
+        bbox: a.bbox,
+        poly: a.poly,
+      });
     }
+    return out;
   })();
 
   return cachedPromise;

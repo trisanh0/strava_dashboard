@@ -6,11 +6,13 @@ import { IdentityPicker } from "./components/IdentityPicker";
 import { COMPETITION_YEAR } from "./lib/constants";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { computeRosterByTeam } from "./lib/metrics";
+import { invalidateLightRoutesCache } from "./lib/polyline";
 import { HomeView } from "./views/HomeView";
 import { SeasonView } from "./views/SeasonView";
 
 const IDENTITY_STORAGE_KEY = "sleepcomp-athlete";
 const GUEST_IDENTITY = "__guest__";
+const THEME_OVERRIDE_KEY = "sleepcomp-theme-override";
 
 const ReplayView = lazy(() =>
   import("./views/ReplayView").then((m) => ({ default: m.ReplayView })),
@@ -64,6 +66,7 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drawerAthlete, setDrawerAthlete] = useState<string | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [storedIdentity, setStoredIdentity] = useState<string | null>(() => {
     try {
       return window.localStorage.getItem(IDENTITY_STORAGE_KEY);
@@ -84,9 +87,13 @@ export function App() {
   const initialLandingResolvedRef = useRef(false);
 
   const [isDark, setIsDark] = useState(() => {
-    const saved = window.localStorage.getItem("sleepcomp-theme");
-    if (saved === "dark") return true;
-    if (saved === "light") return false;
+    try {
+      const saved = window.localStorage.getItem(THEME_OVERRIDE_KEY);
+      if (saved === "dark") return true;
+      if (saved === "light") return false;
+    } catch {
+      // Ignore storage errors
+    }
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
 
@@ -115,10 +122,13 @@ export function App() {
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => {
-      const saved = window.localStorage.getItem("sleepcomp-theme");
-      if (saved !== "dark" && saved !== "light") {
-        setIsDark(e.matches);
+      try {
+        const saved = window.localStorage.getItem(THEME_OVERRIDE_KEY);
+        if (saved === "dark" || saved === "light") return;
+      } catch {
+        // Ignore storage errors
       }
+      setIsDark(e.matches);
     };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
@@ -127,7 +137,16 @@ export function App() {
   const handleToggleTheme = () => {
     setIsDark((prev) => {
       const next = !prev;
-      window.localStorage.setItem("sleepcomp-theme", next ? "dark" : "light");
+      try {
+        const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (next === prefersDark) {
+          window.localStorage.removeItem(THEME_OVERRIDE_KEY);
+        } else {
+          window.localStorage.setItem(THEME_OVERRIDE_KEY, next ? "dark" : "light");
+        }
+      } catch {
+        // Ignore storage errors
+      }
       return next;
     });
   };
@@ -169,8 +188,13 @@ export function App() {
 
   const fetchData = useCallback(async (forceRefresh = false) => {
     try {
-      if (forceRefresh) setRefreshing(true);
-      else setLoading(true);
+      if (forceRefresh) {
+        setRefreshing(true);
+        invalidateLightRoutesCache();
+        setRefreshNonce((n) => n + 1);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       const result = await loadActivities(forceRefresh);
       setActivities(result.activities);
@@ -339,6 +363,7 @@ export function App() {
             year={COMPETITION_YEAR}
             todayStr={todayStr}
             isDark={isDark}
+            refreshNonce={refreshNonce}
             onOpenAthlete={setDrawerAthlete}
             onOpenCard={handleOpenCard}
             onNavigateTab={handleNavigateTab}
@@ -389,6 +414,7 @@ export function App() {
               isDark={isDark}
               me={me}
               myTeam={myTeam}
+              refreshNonce={refreshNonce}
               onOpenAthlete={setDrawerAthlete}
             />
           )}

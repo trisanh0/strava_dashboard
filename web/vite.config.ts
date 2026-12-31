@@ -7,14 +7,41 @@ import path from "node:path";
 const SHEET_CSV_URL =
   "https://docs.google.com/spreadsheets/d/e/2PACX-1vRePCvC9b_RY80n7ulOgVQQwKEWi5GZm8gDeyl7UTaTBONtAOqOsNgGGRm5R9vQtoospZ7RaPbIupBp/pub?gid=0&single=true&output=csv";
 
-function sheetProxyPlugin(): Plugin {
+function localApiProxyPlugin(): Plugin {
   let cachedCsv: string | null = null;
   let cachedAt = 0;
   const TTL_MS = 5 * 60 * 1000;
 
   return {
-    name: "sheet-proxy",
+    name: "local-api-proxy",
     configureServer(server) {
+      server.middlewares.use("/api/routes", (req, res) => {
+        try {
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          const year = url.searchParams.get("year") ?? "2026";
+          if (!/^\d{4}$/.test(year)) {
+            res.statusCode = 400;
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(JSON.stringify({ error: "Invalid year" }));
+            return;
+          }
+          const routesPath = path.resolve(__dirname, `public/routes-${year}.json`);
+          if (fs.existsSync(routesPath)) {
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.setHeader("X-Data-Source", "local-file");
+            res.end(fs.readFileSync(routesPath, "utf-8"));
+            return;
+          }
+          res.statusCode = 404;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "Not found" }));
+        } catch (err) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : "Unknown error" }));
+        }
+      });
+
       server.middlewares.use("/api/sheet", async (req, res) => {
         try {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -69,7 +96,7 @@ function sheetProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), sheetProxyPlugin()],
+  plugins: [react(), tailwindcss(), localApiProxyPlugin()],
   build: {
     rollupOptions: {
       output: {

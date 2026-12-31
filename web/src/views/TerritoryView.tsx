@@ -16,6 +16,7 @@ interface TerritoryViewProps {
   isDark: boolean;
   me?: string | null;
   myTeam?: string | null;
+  refreshNonce?: number;
   onOpenAthlete: (athlete: string) => void;
 }
 
@@ -26,6 +27,7 @@ export function TerritoryView({
   isDark,
   me = null,
   myTeam = null,
+  refreshNonce = 0,
   onOpenAthlete,
 }: TerritoryViewProps) {
   const [dataset, setDataset] = useState<TerritoryDataset | null>(null);
@@ -61,7 +63,7 @@ export function TerritoryView({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    loadTerritoryData()
+    loadTerritoryData(refreshNonce > 0)
       .then((data) => {
         if (!active) return;
         setDataset(data);
@@ -77,7 +79,7 @@ export function TerritoryView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshNonce]);
 
   const state = useMemo(
     () =>

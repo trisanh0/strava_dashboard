@@ -15,10 +15,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from scraper.config import (
     ALERT_WEBHOOK_URL,
     POLL_INTERVAL_MINUTES,
+    ROUTES_INGEST_TOKEN,
+    ROUTES_INGEST_URL,
     STRAVA_CLUB_ID,
     STRAVA_SESSION_COOKIE,
 )
 from scraper.discord_notifier import DiscordNotifier, send_failure_alert
+from scraper.routes_sync import sync_new_activity_routes
 from scraper.sheet_sync import SheetSync, SheetSyncError
 from scraper.strava import StravaAuthError, StravaClubScraper, StravaFetchError
 
@@ -92,6 +95,15 @@ def _write_step_summary(result: Dict[str, Any]) -> None:
     if not result["dry_run"] and result["exit_code"] == EXIT_OK:
         lines.append(f"- **Appended to sheet**: `{result['added_count']}`")
         lines.append(f"- **Discord sent / failed**: `{result['discord_sent']}` / `{result['discord_failed']}`")
+        if (
+            ROUTES_INGEST_URL and ROUTES_INGEST_TOKEN
+        ) or result.get("routes_synced") or result.get("routes_skipped") or result.get("routes_failed"):
+            lines.append(
+                f"- **Routes synced / skipped / failed**: "
+                f"`{result.get('routes_synced', 0)}` / "
+                f"`{result.get('routes_skipped', 0)}` / "
+                f"`{result.get('routes_failed', 0)}`"
+            )
 
     if result["error_message"]:
         lines.extend([
@@ -158,6 +170,9 @@ def run_scrape_cycle(
         "added_count": 0,
         "discord_sent": 0,
         "discord_failed": 0,
+        "routes_synced": 0,
+        "routes_skipped": 0,
+        "routes_failed": 0,
         "error_message": "",
         "remediation": "",
     }
@@ -321,6 +336,29 @@ def run_scrape_cycle(
             result["discord_failed"] = failed
             if failed > 0:
                 logger.warning(f"{failed} Discord notification(s) failed to send (rows were already appended to Sheet).")
+
+            if ROUTES_INGEST_URL and ROUTES_INGEST_TOKEN:
+                try:
+                    logger.info(f"Syncing GPS routes for {len(activities_to_notify)} appended activities...")
+                    route_res = sync_new_activity_routes(
+                        scraper,
+                        activities_to_notify,
+                        ingest_url=ROUTES_INGEST_URL,
+                        token=ROUTES_INGEST_TOKEN,
+                    )
+                    result["routes_synced"] = route_res["uploaded"]
+                    result["routes_skipped"] = route_res["skipped"]
+                    result["routes_failed"] = len(route_res["errors"])
+                    if route_res["errors"]:
+                        logger.warning(
+                            f"Route sync had {len(route_res['errors'])} error(s) "
+                            "(non-blocking; Sheet/Discord sync succeeded)."
+                        )
+                except Exception as exc:
+                    result["routes_failed"] = 1
+                    logger.warning(
+                        f"Route sync failed unexpectedly (non-blocking; Sheet/Discord sync succeeded): {exc}"
+                    )
         else:
             logger.info("0 activities added to Google Sheet. Skipping Discord notifications.")
         logger.info(f"Scrape cycle complete. Added {added_count} items to Google Sheet.")

@@ -25,6 +25,7 @@ interface HomeViewProps {
   year: number;
   todayStr: string;
   isDark: boolean;
+  refreshNonce?: number;
   onOpenAthlete: (athlete: string) => void;
   onOpenCard: (athlete: string) => void;
   onNavigateTab: (tab: TabId) => void;
@@ -177,6 +178,7 @@ export function HomeView({
   year: _year,
   todayStr,
   isDark,
+  refreshNonce = 0,
   onOpenAthlete,
   onOpenCard,
   onNavigateTab,
@@ -185,13 +187,13 @@ export function HomeView({
 
   useEffect(() => {
     let active = true;
-    loadLightRoutes().then((routes) => {
+    loadLightRoutes(refreshNonce > 0).then((routes) => {
       if (active) setLightRoutes(routes);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshNonce]);
 
   const summary = useMemo(
     () => computeHomePersonalSummary(yearActivities, me, todayStr),
@@ -244,7 +246,7 @@ export function HomeView({
         <div className="p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-3xl font-bold tracking-tight text-[var(--text)] sm:text-4xl">
-              Hello, {me}
+              Hello, {me}.
             </h1>
 
             <div className="flex items-center gap-1.5">
@@ -300,9 +302,8 @@ export function HomeView({
                   <>
                     ,{" "}
                     <strong
-                      className={`font-semibold tabular-nums ${
-                        window30d.effortDeltaPct >= 0 ? "text-emerald-500" : "text-rose-500"
-                      }`}
+                      className={`font-semibold tabular-nums ${window30d.effortDeltaPct >= 0 ? "text-emerald-500" : "text-rose-500"
+                        }`}
                     >
                       {window30d.effortDeltaPct >= 0 ? "+" : ""}
                       {Math.round(window30d.effortDeltaPct)}%
@@ -407,11 +408,10 @@ export function HomeView({
                   key={row.name}
                   type="button"
                   onClick={() => onOpenAthlete(row.name)}
-                  className={`flex w-full items-center justify-between gap-2.5 px-2.5 py-1.5 text-left transition-colors ${
-                    isMe
+                  className={`flex w-full items-center justify-between gap-2.5 px-2.5 py-1.5 text-left transition-colors ${isMe
                       ? "bg-[var(--surface-subtle)] ring-1 ring-inset ring-[var(--border-strong)]"
                       : "hover:bg-[var(--surface-subtle)]"
-                  }`}
+                    }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="w-5 shrink-0 font-mono-num text-[11px] text-[var(--text-subtle)]">
@@ -444,126 +444,124 @@ export function HomeView({
 
       {/* 3. Compact Recent Activities + Real Basemap Mini-Routes */}
       <div className="animate-fade-up" style={{ animationDelay: "100ms" }}>
-      <Card className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[var(--text)]">Recent Activities</h2>
-          <button
-            type="button"
-            onClick={() => onNavigateTab("log")}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-          >
-            All activities
-            <ArrowRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        <div
-          className={`grid gap-3 ${
-            matchedRecent.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"
-          }`}
-        >
-          {matchedRecent.map(({ activity: act, route }) => (
-            <div
-              key={act.id}
-              className="flex flex-col gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3"
+        <Card className="space-y-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--text)]">Recent Activities</h2>
+            <button
+              type="button"
+              onClick={() => onNavigateTab("log")}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
             >
-              {route && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab("territory")}
-                  className="block w-full text-left focus:outline-none"
-                  aria-label={`Open ${route.title || act.type} on Territory map`}
-                >
-                  <RouteMiniMap poly={route.poly} color={myTeamColor} isDark={isDark} height={128} />
-                </button>
-              )}
-
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="truncate text-sm font-semibold text-[var(--text)]">
-                  {route?.title ? route.title : act.type}
-                </div>
-                <div className="shrink-0 font-mono-num text-[11px] text-[var(--text-subtle)]">
-                  {formatDateDisplay(act.dateStr)}
-                  {route?.title ? ` · ${act.type}` : ""}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
-                <span>
-                  <strong className="font-semibold text-[var(--text)]">
-                    {formatEffort(act.effort)}
-                  </strong>{" "}
-                  eff
-                </span>
-                <span className="text-[var(--border-strong)]">·</span>
-                <span>
-                  <strong className="font-semibold text-[var(--text)]">
-                    {act.distanceKm.toFixed(1)} km
-                  </strong>
-                </span>
-                <span className="text-[var(--border-strong)]">·</span>
-                <span>{formatDuration(act.timeMin)}</span>
-                <span className="text-[var(--border-strong)]">·</span>
-                <span>
-                  {act.pace > 0 ? formatPace(act.pace) : `${Math.round(act.elevationM)} m`}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Partial-backfill fallback: latest real GPS routes with Carto basemap */}
-        {fallbackMappedRoutes.length > 0 && (
-          <div className="space-y-2.5 border-t border-[var(--border)] pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Latest Mapped Routes
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("territory")}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-              >
-                Territory
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            </div>
-
-            <div
-              className={`grid gap-3 ${
-                fallbackMappedRoutes.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"
-              }`}
-            >
-              {fallbackMappedRoutes.map((route) => (
-                <button
-                  key={route.id}
-                  type="button"
-                  onClick={() => onNavigateTab("territory")}
-                  className="group flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3 text-left transition-all duration-150 hover:-translate-y-[1px] hover:border-[var(--border-strong)]"
-                >
-                  <RouteMiniMap poly={route.poly} color={myTeamColor} isDark={isDark} height={128} />
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
-                        {route.title || route.type}
-                      </div>
-                      <div className="font-mono-num text-[10.5px] text-[var(--text-subtle)]">
-                        {formatDateDisplay(route.dateStr)} · {route.type}
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono-num text-[11px] tabular-nums text-[var(--text-muted)]">
-                      <strong className="font-semibold text-[var(--text)]">
-                        {route.distanceKm.toFixed(1)} km
-                      </strong>{" "}
-                      · {formatEffort(route.effort)} eff
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
+              All activities
+              <ArrowRight className="h-3 w-3" />
+            </button>
           </div>
-        )}
-      </Card>
+
+          <div
+            className={`grid gap-3 ${matchedRecent.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"
+              }`}
+          >
+            {matchedRecent.map(({ activity: act, route }) => (
+              <div
+                key={act.id}
+                className="flex flex-col gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3"
+              >
+                {route && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab("territory")}
+                    className="block w-full text-left focus:outline-none"
+                    aria-label={`Open ${route.title || act.type} on Territory map`}
+                  >
+                    <RouteMiniMap poly={route.poly} color={myTeamColor} isDark={isDark} height={128} />
+                  </button>
+                )}
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="truncate text-sm font-semibold text-[var(--text)]">
+                    {route?.title ? route.title : act.type}
+                  </div>
+                  <div className="shrink-0 font-mono-num text-[11px] text-[var(--text-subtle)]">
+                    {formatDateDisplay(act.dateStr)}
+                    {route?.title ? ` · ${act.type}` : ""}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+                  <span>
+                    <strong className="font-semibold text-[var(--text)]">
+                      {formatEffort(act.effort)}
+                    </strong>{" "}
+                    eff
+                  </span>
+                  <span className="text-[var(--border-strong)]">·</span>
+                  <span>
+                    <strong className="font-semibold text-[var(--text)]">
+                      {act.distanceKm.toFixed(1)} km
+                    </strong>
+                  </span>
+                  <span className="text-[var(--border-strong)]">·</span>
+                  <span>{formatDuration(act.timeMin)}</span>
+                  <span className="text-[var(--border-strong)]">·</span>
+                  <span>
+                    {act.pace > 0 ? formatPace(act.pace) : `${Math.round(act.elevationM)} m`}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Partial-backfill fallback: latest real GPS routes with Carto basemap */}
+          {fallbackMappedRoutes.length > 0 && (
+            <div className="space-y-2.5 border-t border-[var(--border)] pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+                  Latest Mapped Routes
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("territory")}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                >
+                  Territory
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+
+              <div
+                className={`grid gap-3 ${fallbackMappedRoutes.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"
+                  }`}
+              >
+                {fallbackMappedRoutes.map((route) => (
+                  <button
+                    key={route.id}
+                    type="button"
+                    onClick={() => onNavigateTab("territory")}
+                    className="group flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3 text-left transition-all duration-150 hover:-translate-y-[1px] hover:border-[var(--border-strong)]"
+                  >
+                    <RouteMiniMap poly={route.poly} color={myTeamColor} isDark={isDark} height={128} />
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
+                          {route.title || route.type}
+                        </div>
+                        <div className="font-mono-num text-[10.5px] text-[var(--text-subtle)]">
+                          {formatDateDisplay(route.dateStr)} · {route.type}
+                        </div>
+                      </div>
+                      <div className="shrink-0 font-mono-num text-[11px] tabular-nums text-[var(--text-muted)]">
+                        <strong className="font-semibold text-[var(--text)]">
+                          {route.distanceKm.toFixed(1)} km
+                        </strong>{" "}
+                        · {formatEffort(route.effort)} eff
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { cellArea, cellToBoundary, cellToLatLng, cellsToMultiPolygon, latLngToCell } from "h3-js";
+import { COMPETITION_YEAR } from "./constants";
 import { decodePolyline } from "./polyline";
 
 export { decodePolyline };
@@ -208,12 +209,25 @@ interface RawSamplePayload {
   activities: TerritoryActivity[];
 }
 
-export async function loadTerritoryData(): Promise<TerritoryDataset | null> {
-  // Prefer canonical polyline dataset when available
-  const routesRes = await fetch("/routes-2026.json", { cache: "no-store" });
-  const routesCt = routesRes.headers.get("content-type") ?? "";
-  if (routesRes.ok && routesCt.toLowerCase().includes("json")) {
-    const raw = (await routesRes.json()) as RawRoutesPayload;
+async function fetchRoutesPayload(url: string): Promise<RawRoutesPayload | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    const ct = res.headers.get("content-type") ?? "";
+    if (!res.ok || !ct.toLowerCase().includes("json")) return null;
+    const raw = (await res.json()) as RawRoutesPayload;
+    return Array.isArray(raw.activities) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadTerritoryData(forceRefresh = false): Promise<TerritoryDataset | null> {
+  // Prefer live /api/routes endpoint, falling back to local static routes JSON
+  const apiUrl = `/api/routes?year=${COMPETITION_YEAR}${forceRefresh ? "&refresh=1" : ""}`;
+  const raw =
+    (await fetchRoutesPayload(apiUrl)) ??
+    (await fetchRoutesPayload(`/routes-${COMPETITION_YEAR}.json`));
+  if (raw) {
     const rawActs = raw.activities ?? [];
     const activities: TerritoryActivity[] = [];
     let minDate = "";

@@ -3,22 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#080a0e" media="(prefers-color-scheme: dark)" />
     <title>Sleep Comp 2026</title>
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem("sleepcomp-theme");
+          localStorage.removeItem("sleepcomp-theme");
+          var saved = localStorage.getItem("sleepcomp-theme-override");
           var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           var isDark = saved === "dark" ? true : saved === "light" ? false : prefersDark;
           document.documentElement.classList.toggle("dark", isDark);
         } catch (e) {}
       })();
     </script>
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2311141B'/%3E%3Cpath d='M7 22l5-7 4 4 9-11' fill='none' stroke='%23F97316' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='8' r='2.5' fill='%233B82F6'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -1,8 +1,8 @@
 import logging
 import re
 import time
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import requests
@@ -73,6 +73,27 @@ def parse_duration_string(time_str: str) -> float:
         total_minutes = clean_number(time_str)
 
     return round(total_minutes, 2)
+
+
+def _parse_date_ts_and_ymd(date_str: str, fallback_mdy: str) -> Tuple[int, str]:
+    """Parse an ISO timestamp or fallback M/D/YYYY date into (unix_ts, YYYY-MM-DD in NZ time)."""
+    if date_str:
+        try:
+            dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            nz_dt = dt.astimezone(NZ_TZ)
+            return int(dt.timestamp()), nz_dt.strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    if fallback_mdy:
+        for fmt in ("%m/%d/%Y", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(fallback_mdy.strip(), fmt)
+                return 0, dt.strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+    return 0, datetime.now(NZ_TZ).strftime("%Y-%m-%d")
 
 
 def format_date_mm_dd_yyyy(date_str: str) -> str:
@@ -354,12 +375,15 @@ class StravaClubScraper:
                     duration_sec = int(round(duration_min * 60))
                     unique_id = f"{athlete_key}_{dist_meters}_{duration_sec}_{title}".replace(" ", "_")
                     formatted_date = format_date_mm_dd_yyyy(date_str)
+                    start_ts, date_ymd = _parse_date_ts_and_ymd(date_str, formatted_date)
 
                     activities.append({
                         "unique_id": unique_id,
                         "first_name": first_name,
                         "team": team,
                         "date": formatted_date,
+                        "date_ymd": date_ymd,
+                        "start_ts": start_ts,
                         "distance_km": dist_km,
                         "effective_distance_km": eff_dist,
                         "duration_min": duration_min,
@@ -388,6 +412,7 @@ class StravaClubScraper:
 
                 date_str = item.get("start_date_local") or item.get("start_date") or ""
                 formatted_date = format_date_mm_dd_yyyy(date_str)
+                start_ts, date_ymd = _parse_date_ts_and_ymd(date_str, formatted_date)
                 athlete_key = f"{first_name}_{last_name[0].upper()}." if last_name else first_name
                 dist_meters = int(round(dist_km * 1000))
                 duration_sec = int(round(duration_min * 60))
@@ -398,6 +423,8 @@ class StravaClubScraper:
                     "first_name": first_name,
                     "team": team,
                     "date": formatted_date,
+                    "date_ymd": date_ymd,
+                    "start_ts": start_ts,
                     "distance_km": dist_km,
                     "effective_distance_km": eff_dist,
                     "duration_min": duration_min,
@@ -518,6 +545,7 @@ class StravaClubScraper:
                 # 5. Date / Time
                 time_elem = card.select_one("[data-testid='date_at_time'], time, .timestamp")
                 date_str = parse_relative_date(time_elem.get_text(strip=True) if time_elem else "")
+                start_ts, date_ymd = _parse_date_ts_and_ymd("", date_str)
 
                 athlete_key = f"{first_name}_{last_name[0].upper()}." if last_name else first_name
                 dist_meters = int(round(dist_km * 1000))
@@ -529,6 +557,8 @@ class StravaClubScraper:
                     "first_name": first_name,
                     "team": team,
                     "date": date_str,
+                    "date_ymd": date_ymd,
+                    "start_ts": start_ts,
                     "distance_km": dist_km,
                     "effective_distance_km": eff_dist,
                     "duration_min": duration_min,

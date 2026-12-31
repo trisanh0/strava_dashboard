@@ -44,6 +44,8 @@ jobs:
           STRAVA_SESSION_COOKIE: ${{ secrets.STRAVA_SESSION_COOKIE }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           WEBHOOK_SECRET_KEY: ${{ secrets.WEBHOOK_SECRET_KEY || 'sleep-comp-secret-key' }}
+          ROUTES_INGEST_URL: ${{ vars.ROUTES_INGEST_URL || 'https://strava-dashboard.trisanhuynh.workers.dev/api/routes/ingest' }}
+          ROUTES_INGEST_TOKEN: ${{ secrets.ROUTES_INGEST_TOKEN }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |

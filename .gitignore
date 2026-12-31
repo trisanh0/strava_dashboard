@@ -11,6 +11,7 @@ PROTOTYPE_*.html
 web/node_modules/
 web/dist/
 web/.wrangler/
+.wrangler/
 web/public/territory-sample.json
 web/public/routes-*.json
 scraper/.backfill_*.json

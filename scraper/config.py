@@ -16,6 +16,8 @@ DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
 ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "")
 SHEET_WEBHOOK_URL = os.getenv("SHEET_WEBHOOK_URL", "")
 WEBHOOK_SECRET_KEY = os.getenv("WEBHOOK_SECRET_KEY") or "sleep-comp-secret-key"
+ROUTES_INGEST_URL = os.getenv("ROUTES_INGEST_URL", "").strip()
+ROUTES_INGEST_TOKEN = os.getenv("ROUTES_INGEST_TOKEN", "").strip()
 SHEET_CSV_URL = (
     os.getenv("SHEET_CSV_URL")
     or "https://docs.google.com/spreadsheets/d/e/2PACX-1vRePCvC9b_RY80n7ulOgVQQwKEWi5GZm8gDeyl7UTaTBONtAOqOsNgGGRm5R9vQtoospZ7RaPbIupBp/pub?gid=0&single=true&output=csv"
