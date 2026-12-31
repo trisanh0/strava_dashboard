@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
-import { MONTH_SHORT, getTeamColor } from "../lib/constants";
+import { MONTH_SHORT } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 interface LogViewProps {
   yearActivities: Activity[];
+  season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
   onOpenAthlete: (athlete: string) => void;
@@ -15,9 +17,9 @@ interface LogViewProps {
 type SortKey = "dateStr" | "distanceKm" | "timeMin" | "pace" | "elevationM" | "effort";
 const PAGE_SIZE = 25;
 
-export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: LogViewProps) {
+export function LogView({ yearActivities, season, isDark, me = null, onOpenAthlete }: LogViewProps) {
   const [query, setQuery] = useState("");
-  const [scopeFilter, setScopeFilter] = useState<"All" | "Me" | "Srikar" | "Ravi">("All");
+  const [scopeFilter, setScopeFilter] = useState<string>("All");
   const [sportFilter, setSportFilter] = useState("All");
   const [monthFilter, setMonthFilter] = useState("All");
   const [sortKey, setSortKey] = useState<SortKey>("dateStr");
@@ -28,8 +30,15 @@ export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: Lo
     if (!me && scopeFilter === "Me") {
       setScopeFilter("All");
       setPage(0);
+    } else if (
+      scopeFilter !== "All" &&
+      scopeFilter !== "Me" &&
+      !season.teams.some((t) => t.id === scopeFilter)
+    ) {
+      setScopeFilter("All");
+      setPage(0);
     }
-  }, [me, scopeFilter]);
+  }, [me, scopeFilter, season.teams]);
 
   const sportOptions = useMemo(
     () => Array.from(new Set(yearActivities.map((a) => a.type))).sort(),
@@ -142,9 +151,8 @@ export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: Lo
             }}
             options={[
               { value: "All", label: "All" },
-              ...(me ? [{ value: "Me" as const, label: "Me" }] : []),
-              { value: "Srikar", label: "Srikar" },
-              { value: "Ravi", label: "Ravi" },
+              ...(me ? [{ value: "Me", label: "Me" }] : []),
+              ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
             ]}
           />
 
@@ -172,7 +180,7 @@ export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: Lo
               { value: "All", label: "All Months" },
               ...monthOptions.map((m) => ({
                 value: String(m),
-                label: `${MONTH_SHORT[m - 1]} 2026`,
+                label: `${MONTH_SHORT[m - 1]} ${season.year}`,
               })),
             ]}
           />
@@ -222,7 +230,7 @@ export function LogView({ yearActivities, isDark, me = null, onOpenAthlete }: Lo
                         >
                           <span
                             className="h-3 w-[3px] rounded-full"
-                            style={{ backgroundColor: getTeamColor(a.team, isDark) }}
+                            style={{ backgroundColor: getTeamColor(a.team, isDark, season) }}
                           />
                           {a.name}
                         </button>

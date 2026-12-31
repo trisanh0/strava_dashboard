@@ -1,4 +1,3 @@
-import { COMPETITION_YEAR } from "./constants";
 import type { Activity } from "./data";
 
 export interface LightRouteActivity {
@@ -70,10 +69,14 @@ export function decodePolyline(encoded: string): [number, number][] {
   return coords;
 }
 
-let cachedPromise: Promise<LightRouteActivity[] | null> | null = null;
+const cachedByYear = new Map<number, Promise<LightRouteActivity[] | null>>();
 
-export function invalidateLightRoutesCache(): void {
-  cachedPromise = null;
+export function invalidateLightRoutesCache(year?: number): void {
+  if (year === undefined) {
+    cachedByYear.clear();
+  } else {
+    cachedByYear.delete(year);
+  }
 }
 
 async function fetchRoutesJson(url: string): Promise<RawRoutesPayload | null> {
@@ -91,20 +94,26 @@ async function fetchRoutesJson(url: string): Promise<RawRoutesPayload | null> {
 
 /**
  * Load lightweight polyline route previews without pulling h3-js or maplibre-gl.
- * Prefers /api/routes?year={COMPETITION_YEAR}, falling back to /routes-{COMPETITION_YEAR}.json.
+ * Prefers /api/routes?year={year}, falling back to fallbackPath ?? /routes-{year}.json.
  * Silently resolves to null when neither is available.
  */
-export function loadLightRoutes(forceRefresh = false): Promise<LightRouteActivity[] | null> {
+export function loadLightRoutes(
+  year: number,
+  forceRefresh = false,
+  fallbackPath?: string,
+): Promise<LightRouteActivity[] | null> {
   if (forceRefresh) {
-    cachedPromise = null;
+    cachedByYear.delete(year);
   }
-  if (cachedPromise) return cachedPromise;
+  const existing = cachedByYear.get(year);
+  if (existing) return existing;
 
-  cachedPromise = (async () => {
-    const apiUrl = `/api/routes?year=${COMPETITION_YEAR}${forceRefresh ? "&refresh=1" : ""}`;
+  const promise = (async () => {
+    const apiUrl = `/api/routes?year=${year}${forceRefresh ? "&refresh=1" : ""}`;
+    const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
     const payload =
       (await fetchRoutesJson(apiUrl)) ??
-      (await fetchRoutesJson(`/routes-${COMPETITION_YEAR}.json`));
+      (await fetchRoutesJson(fallbackUrl));
     if (!payload?.activities) return null;
 
     const out: LightRouteActivity[] = [];
@@ -127,7 +136,8 @@ export function loadLightRoutes(forceRefresh = false): Promise<LightRouteActivit
     return out;
   })();
 
-  return cachedPromise;
+  cachedByYear.set(year, promise);
+  return promise;
 }
 
 /**

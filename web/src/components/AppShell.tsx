@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDown, Moon, PartyPopper, RefreshCw, Sun, User } from "lucide-react";
-import { getTeamColor } from "../lib/constants";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 export type TabId = "home" | "season" | "replay" | "matchups" | "territory" | "log";
 
@@ -14,6 +14,9 @@ export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
 ];
 
 interface AppShellProps {
+  season: SeasonConfig;
+  availableYears: number[];
+  onSelectYear: (year: number) => void;
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   me: string | null;
@@ -30,6 +33,9 @@ interface AppShellProps {
 }
 
 export function AppShell({
+  season,
+  availableYears,
+  onSelectYear,
   activeTab,
   onSelectTab,
   me,
@@ -47,38 +53,57 @@ export function AppShell({
   const sourceLabel =
     dataSource === "live" ? "Live" : dataSource === "cache" ? "Cached" : "Snapshot";
   const visibleTabs = me ? TABS : TABS.filter((t) => t.id !== "home");
-  const myTeamColor = myTeam ? getTeamColor(myTeam, isDark) : null;
+  const myTeamColor = myTeam ? getTeamColor(myTeam, isDark, season) : null;
+  const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
+  const logoColorB = season.teams[1] ? getTeamColor(season.teams[1].id, isDark, season) : "#3b82f6";
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]">
         <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => onSelectTab(me ? "home" : "season")}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
-          >
-            <svg width="18" height="18" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
-              <path
-                d="M3.5 14.5L9 5.5"
-                stroke="#f97316"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M11 14.5L16.5 5.5"
-                stroke="#3b82f6"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
-              Sleep Comp
-            </span>
-            <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
-              2026
-            </span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => onSelectTab(me ? "home" : "season")}
+              className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
+                <path
+                  d="M3.5 14.5L9 5.5"
+                  stroke={logoColorA}
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M11 14.5L16.5 5.5"
+                  stroke={logoColorB}
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
+                Sleep Comp
+              </span>
+            </button>
+            {availableYears.length > 1 ? (
+              <select
+                aria-label="Season year"
+                value={season.year}
+                onChange={(e) => onSelectYear(Number(e.target.value))}
+                className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-num text-xs font-normal text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus:outline-none"
+              >
+                {availableYears.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
+                {season.year}
+              </span>
+            )}
+          </div>
 
           <nav
             aria-label="Primary navigation"

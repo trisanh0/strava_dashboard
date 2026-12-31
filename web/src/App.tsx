@@ -3,7 +3,7 @@ import { AppShell, type TabId, TABS } from "./components/AppShell";
 import { AthleteDrawer } from "./components/AthleteDrawer";
 import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { IdentityPicker } from "./components/IdentityPicker";
-import { COMPETITION_YEAR } from "./lib/constants";
+import { AVAILABLE_YEARS, DEFAULT_SEASON_YEAR, getSeason } from "./lib/seasons";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { computeRosterByTeam } from "./lib/metrics";
 import { invalidateLightRoutesCache } from "./lib/polyline";
@@ -113,7 +113,13 @@ export function App() {
     };
   });
 
+  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_SEASON_YEAR);
+  const season = useMemo(() => getSeason(selectedYear), [selectedYear]);
   const todayStr = useMemo(() => getNzToday(), []);
+
+  useEffect(() => {
+    document.title = `Sleep Comp ${season.year}`;
+  }, [season.year]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
@@ -213,13 +219,13 @@ export function App() {
   }, [fetchData]);
 
   const yearActivities = useMemo(
-    () => activities.filter((a) => a.year === COMPETITION_YEAR),
-    [activities],
+    () => activities.filter((a) => a.year === season.year),
+    [activities, season.year],
   );
 
   const rosterByTeam = useMemo(
-    () => computeRosterByTeam(yearActivities),
-    [yearActivities],
+    () => computeRosterByTeam(yearActivities, season),
+    [yearActivities, season],
   );
 
   const validMemberMap = useMemo(() => {
@@ -255,10 +261,21 @@ export function App() {
     }
   }, [loading, error, route.tab, me]);
 
+  const handleSelectYear = useCallback((year: number) => {
+    setSelectedYear(year);
+    setDrawerAthlete(null);
+    setRoute((r) => ({
+      ...r,
+      replayAthlete: "",
+      matchup1: "",
+      matchup2: "",
+    }));
+  }, []);
+
   const showSplash =
     !loading &&
     !error &&
-    yearActivities.length > 0 &&
+    rosterByTeam.length > 0 &&
     storedIdentity === null &&
     !initialHashRef.current?.hasExplicitTarget;
 
@@ -318,7 +335,7 @@ export function App() {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
-        Loading 2026 season data...
+        Loading {season.year} season data...
       </div>
     );
   }
@@ -340,9 +357,12 @@ export function App() {
 
   return (
     <>
-      <ConfettiCanvas enabled={confettiEnabled} isDark={isDark} />
+      <ConfettiCanvas enabled={confettiEnabled} isDark={isDark} season={season} />
 
       <AppShell
+        season={season}
+        availableYears={AVAILABLE_YEARS}
+        onSelectYear={handleSelectYear}
         activeTab={route.tab}
         onSelectTab={handleNavigateTab}
         me={me}
@@ -356,12 +376,12 @@ export function App() {
         refreshing={refreshing}
         dataSource={dataSource}
       >
-        <div key={route.tab} className="animate-fade-up">
+        <div key={`${season.year}-${route.tab}`} className="animate-fade-up">
         {route.tab === "home" && me && (
           <HomeView
             me={me}
             yearActivities={yearActivities}
-            year={COMPETITION_YEAR}
+            season={season}
             todayStr={todayStr}
             isDark={isDark}
             refreshNonce={refreshNonce}
@@ -374,7 +394,7 @@ export function App() {
         {route.tab === "season" && (
           <SeasonView
             yearActivities={yearActivities}
-            year={COMPETITION_YEAR}
+            season={season}
             todayStr={todayStr}
             isDark={isDark}
             me={me}
@@ -387,7 +407,7 @@ export function App() {
           {route.tab === "replay" && (
             <ReplayView
               yearActivities={yearActivities}
-              year={COMPETITION_YEAR}
+              season={season}
               isDark={isDark}
               me={me}
               subview={route.replaySub}
@@ -401,6 +421,7 @@ export function App() {
           {route.tab === "matchups" && (
             <MatchupsView
               yearActivities={yearActivities}
+              season={season}
               athlete1={route.matchup1}
               athlete2={route.matchup2}
               me={me}
@@ -412,6 +433,7 @@ export function App() {
 
           {route.tab === "territory" && (
             <TerritoryView
+              season={season}
               isDark={isDark}
               me={me}
               myTeam={myTeam}
@@ -423,6 +445,7 @@ export function App() {
           {route.tab === "log" && (
             <LogView
               yearActivities={yearActivities}
+              season={season}
               isDark={isDark}
               me={me}
               onOpenAthlete={setDrawerAthlete}
@@ -435,6 +458,7 @@ export function App() {
       {(showSplash || pickerOpen) && (
         <IdentityPicker
           mode={showSplash ? "splash" : "switcher"}
+          season={season}
           rosterByTeam={rosterByTeam}
           currentIdentity={storedIdentity}
           isDark={isDark}
@@ -447,6 +471,7 @@ export function App() {
       <AthleteDrawer
         athlete={drawerAthlete}
         yearActivities={yearActivities}
+        season={season}
         todayStr={todayStr}
         isDark={isDark}
         onClose={() => setDrawerAthlete(null)}

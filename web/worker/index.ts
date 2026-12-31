@@ -1,3 +1,5 @@
+import rawSeasons from "../../seasons.json";
+
 interface D1Result<T = Record<string, unknown>> {
   results?: T[];
   success: boolean;
@@ -209,7 +211,7 @@ async function handleRoutesGet(
   }
 
   const url = new URL(request.url);
-  const yearParam = url.searchParams.get("year") ?? "2026";
+  const yearParam = url.searchParams.get("year") ?? String(rawSeasons.defaultYear);
   if (!/^\d{4}$/.test(yearParam)) {
     return jsonResponse({ error: "Invalid year" }, 400);
   }

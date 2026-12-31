@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Card, SegmentedControl } from "./ui";
-import { getTeamColor } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 interface SessionLandscapeProps {
   yearActivities: Activity[];
+  season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
   onOpenAthlete: (athlete: string) => void;
@@ -19,14 +20,27 @@ const PAD_RIGHT = 20;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 26;
 
-const MULTIPLIER_LINES = [
-  { label: "1.0× Run", slope: 1.0 },
-  { label: "0.5× Walk", slope: 0.5 },
-  { label: "0.2× Ride", slope: 0.2 },
-];
+function buildMultiplierLines(season: SeasonConfig): Array<{ label: string; slope: number }> {
+  const candidates = ["Run", "Hike", "Ride", "Walk"];
+  const picked: Array<{ label: string; slope: number }> = [];
+  const usedSlopes = new Set<number>();
+
+  for (const sport of candidates) {
+    const slope = season.multipliers[sport];
+    if (typeof slope !== "number" || slope <= 0 || slope > 1.5) continue;
+    const rounded = Number(slope.toFixed(2));
+    if (usedSlopes.has(rounded)) continue;
+    usedSlopes.add(rounded);
+    picked.push({ label: `${rounded}× ${sport}`, slope: rounded });
+    if (picked.length === 3) break;
+  }
+
+  return picked.sort((a, b) => b.slope - a.slope);
+}
 
 export const SessionLandscape = memo(function SessionLandscape({
   yearActivities,
+  season,
   isDark,
   me = null,
   onOpenAthlete,
@@ -94,8 +108,7 @@ export const SessionLandscape = memo(function SessionLandscape({
     return { count: filtered.length, medianEffort, top };
   }, [filtered]);
 
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
+  const multiplierLines = useMemo(() => buildMultiplierLines(season), [season]);
   const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)";
   const mutedColor = isDark ? "#94a3b8" : "#64748b";
   const ringColor = isDark ? "#f3f5f8" : "#0d1117";
@@ -252,7 +265,7 @@ export const SessionLandscape = memo(function SessionLandscape({
           {/* Multiplier reference slopes when Distance + All */}
           {axisMode === "distance" &&
             sportFilter === "All" &&
-            MULTIPLIER_LINES.map((ml) => {
+            multiplierLines.map((ml) => {
               const xEndVal = Math.min(maxX, maxY / ml.slope);
               const yEndVal = Math.min(maxY, maxX * ml.slope);
               const x2 = xOf(xEndVal);
@@ -289,7 +302,7 @@ export const SessionLandscape = memo(function SessionLandscape({
             const cx = xOf(xVal);
             const cy = yOf(a.effort);
             const r = Math.max(2.4, Math.min(5.5, 2.2 + Math.sqrt(Math.max(0, a.effort)) * 0.45));
-            const color = a.team === "Srikar" ? srikarColor : raviColor;
+            const color = getTeamColor(a.team, isDark, season);
             const isHovered = hoveredId === a.id;
             const isMe = Boolean(me && a.name === me && !onlyMe);
             return (
@@ -319,7 +332,7 @@ export const SessionLandscape = memo(function SessionLandscape({
             <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: hovered.team === "Srikar" ? srikarColor : raviColor }}
+                style={{ backgroundColor: getTeamColor(hovered.team, isDark, season) }}
               />
               <span className="truncate">{hovered.name}</span>
             </div>

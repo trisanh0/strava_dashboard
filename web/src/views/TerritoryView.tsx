@@ -3,8 +3,14 @@ import maplibregl from "maplibre-gl";
 import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
 import { MapHelpModal } from "../components/MapHelpModal";
 import { Card, EmptyState, SegmentedControl } from "../components/ui";
-import { COMPETITION_YEAR, getTeamColor } from "../lib/constants";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
+import {
+  type SeasonConfig,
+  getTeamColor,
+  getTeamLabel,
+  getTeamMapRamp,
+  getTeamShortLabel,
+} from "../lib/seasons";
 import {
   LOCKED_RESOLUTION,
   type TerritoryDataset,
@@ -18,6 +24,7 @@ type MapViewMode = "territory" | "heatmap" | "fog";
 type TerritoryRule = "turf_visits" | "turf_koth";
 
 interface TerritoryViewProps {
+  season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
   myTeam?: string | null;
@@ -28,7 +35,69 @@ interface TerritoryViewProps {
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const hexWord = (n: number) => (n === 1 ? "hex" : "hexes");
 
+function buildOwnerColorExpression(
+  season: SeasonConfig,
+  isDark: boolean,
+  contestedRamp: [string, string, string, string],
+  fallbackColor: string,
+): maplibregl.ExpressionSpecification {
+  const contestedExpr: maplibregl.ExpressionSpecification = [
+    "match",
+    ["get", "visitTier"],
+    0,
+    contestedRamp[0],
+    1,
+    contestedRamp[1],
+    2,
+    contestedRamp[2],
+    contestedRamp[3],
+  ];
+  if (season.teams.length === 0) return fallbackColor as unknown as maplibregl.ExpressionSpecification;
+  const branches: unknown[] = [];
+  for (const team of season.teams) {
+    const ramp = getTeamMapRamp(team.id, isDark, season);
+    branches.push(team.id, [
+      "match",
+      ["get", "visitTier"],
+      0,
+      ramp[0],
+      1,
+      ramp[1],
+      2,
+      ramp[2],
+      ramp[3],
+    ]);
+  }
+  return [
+    "match",
+    ["get", "owner"],
+    ...branches,
+    "Contested",
+    contestedExpr,
+    fallbackColor,
+  ] as unknown as maplibregl.ExpressionSpecification;
+}
+
+function buildRouteColorExpression(
+  season: SeasonConfig,
+  isDark: boolean,
+  fallbackColor: string,
+): maplibregl.ExpressionSpecification {
+  if (season.teams.length === 0) return fallbackColor as unknown as maplibregl.ExpressionSpecification;
+  const branches: unknown[] = [];
+  for (const team of season.teams) {
+    branches.push(team.id, getTeamColor(team.id, isDark, season));
+  }
+  return [
+    "match",
+    ["get", "team"],
+    ...branches,
+    fallbackColor,
+  ] as unknown as maplibregl.ExpressionSpecification;
+}
+
 export function TerritoryView({
+  season,
   isDark,
   me = null,
   myTeam = null,
@@ -65,16 +134,23 @@ export function TerritoryView({
   }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null, filterTeam: null });
   const initialFitDoneRef = useRef(false);
 
-  // Clear stale quick filters when switching active profile
+  // Clear stale quick filters when switching active profile or season
   useEffect(() => {
     setFilterAthlete(null);
     setFilterTeam(null);
   }, [me, myTeam]);
 
   useEffect(() => {
+    setSelectedMonth(null);
+    setFilterAthlete(null);
+    setFilterTeam(null);
+    initialFitDoneRef.current = false;
+  }, [season.year]);
+
+  useEffect(() => {
     let active = true;
     setLoading(true);
-    loadTerritoryData(refreshNonce > 0)
+    loadTerritoryData(season.year, refreshNonce > 0, season.routesFallback)
       .then((data) => {
         if (!active) return;
         setDataset(data);
@@ -89,7 +165,7 @@ export function TerritoryView({
     return () => {
       active = false;
     };
-  }, [refreshNonce]);
+  }, [season.year, season.routesFallback, refreshNonce]);
 
   const datasetHasRoutes = useMemo(
     () => Boolean(dataset?.activities.some((a) => a.coords && a.coords.length >= 2)),
@@ -97,8 +173,11 @@ export function TerritoryView({
   );
 
   const monthlySummary = useMemo(
-    () => (dataset ? computeMonthlyTerritoryRounds(dataset, territoryRule, LOCKED_RESOLUTION) : null),
-    [dataset, territoryRule],
+    () =>
+      dataset
+        ? computeMonthlyTerritoryRounds(dataset, territoryRule, season, LOCKED_RESOLUTION)
+        : null,
+    [dataset, territoryRule, season],
   );
 
   const resolvedMonth =
@@ -132,18 +211,23 @@ export function TerritoryView({
             dataset,
             effectiveMode,
             filterAthlete,
+            season,
             LOCKED_RESOLUTION,
             filterTeam,
             activeMonthFilter,
           )
         : null,
-    [dataset, effectiveMode, filterAthlete, filterTeam, activeMonthFilter],
+    [dataset, effectiveMode, filterAthlete, season, filterTeam, activeMonthFilter],
   );
 
   const hasRoutes = datasetHasRoutes;
 
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
+  const teamA = season.teams[0];
+  const teamB = season.teams[1];
+  const teamAId = teamA?.id ?? "";
+  const teamBId = teamB?.id ?? "";
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
   const contestedColor = isDark ? "#64748b" : "#475569";
   const fogEdgeColor = isDark ? "#38bdf8" : "#0284c7";
   const hoverStroke = isDark ? "#f8fafc" : "#0f172a";
@@ -348,27 +432,11 @@ export function TerritoryView({
         data: EMPTY_FC,
       });
 
-      const srikarRamp = isDark
-        ? ["#9a3412", "#c2410c", "#ea580c", "#fb923c"]
-        : ["#fdba74", "#f97316", "#ea580c", "#9a3412"];
-      const raviRamp = isDark
-        ? ["#1e3a8a", "#1d4ed8", "#3b82f6", "#60a5fa"]
-        : ["#93c5fd", "#3b82f6", "#2563eb", "#1e3a8a"];
-      const contestedRamp = isDark
+      const contestedRamp: [string, string, string, string] = isDark
         ? ["#334155", "#475569", "#64748b", "#94a3b8"]
         : ["#cbd5e1", "#94a3b8", "#64748b", "#334155"];
 
-      const ownerColorExpr: maplibregl.ExpressionSpecification = [
-        "match",
-        ["get", "owner"],
-        "Srikar",
-        ["match", ["get", "visitTier"], 0, srikarRamp[0], 1, srikarRamp[1], 2, srikarRamp[2], srikarRamp[3]],
-        "Ravi",
-        ["match", ["get", "visitTier"], 0, raviRamp[0], 1, raviRamp[1], 2, raviRamp[2], raviRamp[3]],
-        "Contested",
-        ["match", ["get", "visitTier"], 0, contestedRamp[0], 1, contestedRamp[1], 2, contestedRamp[2], contestedRamp[3]],
-        fogEdgeColor,
-      ];
+      const ownerColorExpr = buildOwnerColorExpression(season, isDark, contestedRamp, fogEdgeColor);
 
       // 2D hex fill layer shaded by visit density
       map.addLayer({
@@ -401,15 +469,7 @@ export function TerritoryView({
       });
 
       // Street-level route heatmap layers (wide soft halo + crisp core)
-      const routeColorExpr: maplibregl.ExpressionSpecification = [
-        "match",
-        ["get", "team"],
-        "Srikar",
-        srikarColor,
-        "Ravi",
-        raviColor,
-        fogEdgeColor,
-      ];
+      const routeColorExpr = buildRouteColorExpression(season, isDark, fogEdgeColor);
 
       map.addLayer({
         id: "routes-glow",
@@ -531,13 +591,13 @@ export function TerritoryView({
             ? "Explored"
             : p.owner === "Contested"
               ? "Contested"
-              : `Team ${p.owner}`;
+              : getTeamLabel(String(p.owner), season);
         box.appendChild(title);
 
         const visits = document.createElement("div");
         visits.style.opacity = "0.85";
         visits.style.marginTop = "2px";
-        visits.textContent = `Srikar ${p.srikarVisits} · Ravi ${p.raviVisits} (${p.totalVisits} total)`;
+        visits.textContent = String(p.visitsSummary ?? `${p.totalVisits} total`);
         box.appendChild(visits);
 
         const area = document.createElement("div");
@@ -640,10 +700,25 @@ export function TerritoryView({
     }
   }, [readyMap, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap]);
 
+  // Update hex colors when season or theme changes on a mounted map
+  useEffect(() => {
+    const map = readyMap;
+    if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
+    if (!map.getLayer("hex-fill")) return;
+    const contestedRamp: [string, string, string, string] = isDark
+      ? ["#334155", "#475569", "#64748b", "#94a3b8"]
+      : ["#cbd5e1", "#94a3b8", "#64748b", "#334155"];
+    map.setPaintProperty(
+      "hex-fill",
+      "fill-color",
+      buildOwnerColorExpression(season, isDark, contestedRamp, fogEdgeColor),
+    );
+  }, [readyMap, season, isDark, fogEdgeColor]);
+
   // Update Heatmap route palette when switching between Teams and Everyone
   useEffect(() => {
     const map = readyMap;
-    if (!map || map !== mapRef.current) return;
+    if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
     if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
 
     if (heatmapColorMode === "everyone") {
@@ -666,15 +741,7 @@ export function TerritoryView({
         isDark ? 0.36 : 0.32,
       ]);
     } else {
-      const teamColorExpr: maplibregl.ExpressionSpecification = [
-        "match",
-        ["get", "team"],
-        "Srikar",
-        srikarColor,
-        "Ravi",
-        raviColor,
-        fogEdgeColor,
-      ];
+      const teamColorExpr = buildRouteColorExpression(season, isDark, fogEdgeColor);
       map.setPaintProperty("routes-glow", "line-color", teamColorExpr);
       map.setPaintProperty("routes-glow", "line-opacity", [
         "case",
@@ -694,7 +761,7 @@ export function TerritoryView({
         isDark ? 0.42 : 0.36,
       ]);
     }
-  }, [readyMap, isDark, heatmapColorMode, srikarColor, raviColor, fogEdgeColor]);
+  }, [readyMap, season, isDark, heatmapColorMode, fogEdgeColor]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -735,8 +802,8 @@ export function TerritoryView({
 
   const { totals, explorers, recentEvents, clusters } = state;
   const datasetYear = dataset.dateRange.start
-    ? Number(dataset.dateRange.start.slice(0, 4)) || COMPETITION_YEAR
-    : COMPETITION_YEAR;
+    ? Number(dataset.dateRange.start.slice(0, 4)) || season.year
+    : season.year;
   const activeRound =
     activeMonthFilter && monthlySummary
       ? monthlySummary.rounds.find((r) => r.month === activeMonthFilter) ?? null
@@ -752,10 +819,16 @@ export function TerritoryView({
       : filterTeam && myTeam && filterTeam === myTeam
         ? "team"
         : "all";
-  const totalControlled = totals.srikarHexes + totals.raviHexes + totals.contestedHexes || 1;
-  const sPct = (totals.srikarHexes / totalControlled) * 100;
+  const teamAHexes = totals.hexesByTeam[teamAId] ?? 0;
+  const teamAKm2 = totals.km2ByTeam[teamAId] ?? 0;
+  const teamBHexes = totals.hexesByTeam[teamBId] ?? 0;
+  const teamBKm2 = totals.km2ByTeam[teamBId] ?? 0;
+  const totalControlled =
+    season.teams.reduce((sum, t) => sum + (totals.hexesByTeam[t.id] ?? 0), 0) +
+      totals.contestedHexes || 1;
+  const aPct = (teamAHexes / totalControlled) * 100;
   const cPct = (totals.contestedHexes / totalControlled) * 100;
-  const rPct = (totals.raviHexes / totalControlled) * 100;
+  const bPct = (teamBHexes / totalControlled) * 100;
   const maxExplorerMetric = Math.max(
     ...explorers.map((e) => (effectiveMode === "heatmap" ? e.activitiesCount : e.uniqueHexes)),
     1,
@@ -886,14 +959,15 @@ export function TerritoryView({
                     Monthly Rounds
                   </span>
                   <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums text-[var(--text)]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
-                      Srikar {monthlySummary.srikarMonths}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
-                      Ravi {monthlySummary.raviMonths}
-                    </span>
+                    {season.teams.map((t) => (
+                      <span key={t.id} className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
+                        />
+                        {t.shortLabel} {monthlySummary.monthsWonByTeam[t.id] ?? 0}
+                      </span>
+                    ))}
                     {monthlySummary.tiedMonths > 0 && (
                       <span className="text-[var(--text-muted)]">
                         {monthlySummary.tiedMonths} tied
@@ -918,11 +992,12 @@ export function TerritoryView({
                     const active = resolvedMonth === round.month;
                     const disabled = round.activitiesCount === 0;
                     const dotColor =
-                      round.winner === "Srikar"
-                        ? srikarColor
-                        : round.winner === "Ravi"
-                          ? raviColor
-                          : contestedColor;
+                      round.winner && round.winner !== "Tie"
+                        ? getTeamColor(round.winner, isDark, season)
+                        : contestedColor;
+                    const tooltipSummary = season.teams
+                      .map((t) => `${t.shortLabel} ${round.hexesByTeam[t.id] ?? 0}`)
+                      .join(" vs ");
                     return (
                       <button
                         key={round.month}
@@ -933,7 +1008,7 @@ export function TerritoryView({
                         title={
                           disabled
                             ? `${round.shortLabel}: no routes`
-                            : `${round.shortLabel}: Srikar ${round.srikarHexes} vs Ravi ${round.raviHexes}`
+                            : `${round.shortLabel}: ${tooltipSummary}`
                         }
                         className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                           disabled
@@ -962,13 +1037,13 @@ export function TerritoryView({
               <div className="grid grid-cols-3 items-end gap-3">
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
-                    Team Srikar
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamAColor }} />
+                    {teamA ? teamA.label : "Team A"}
                   </div>
                   <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                    {totals.srikarHexes}
+                    {teamAHexes}
                     <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
-                      {hexWord(totals.srikarHexes)} · {totals.srikarKm2.toFixed(1)} km²
+                      {hexWord(teamAHexes)} · {teamAKm2.toFixed(1)} km²
                     </span>
                   </div>
                 </div>
@@ -987,13 +1062,13 @@ export function TerritoryView({
 
                 <div className="text-right">
                   <div className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-[var(--text-muted)]">
-                    Team Ravi
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
+                    {teamB ? teamB.label : "Team B"}
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamBColor }} />
                   </div>
                   <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                    {totals.raviHexes}
+                    {teamBHexes}
                     <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
-                      {hexWord(totals.raviHexes)} · {totals.raviKm2.toFixed(1)} km²
+                      {hexWord(teamBHexes)} · {teamBKm2.toFixed(1)} km²
                     </span>
                   </div>
                 </div>
@@ -1002,7 +1077,7 @@ export function TerritoryView({
               <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                 <div
                   className="h-full transition-[width] duration-300"
-                  style={{ width: `${sPct}%`, backgroundColor: srikarColor }}
+                  style={{ width: `${aPct}%`, backgroundColor: teamAColor }}
                 />
                 {effectiveMode === "turf_visits" && cPct > 0 && (
                   <div
@@ -1012,7 +1087,7 @@ export function TerritoryView({
                 )}
                 <div
                   className="h-full transition-[width] duration-300"
-                  style={{ width: `${rPct}%`, backgroundColor: raviColor }}
+                  style={{ width: `${bPct}%`, backgroundColor: teamBColor }}
                 />
               </div>
             </div>
@@ -1169,27 +1244,29 @@ export function TerritoryView({
                 </>
               ) : (
                 <>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: srikarColor }} />
-                    Srikar
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: raviColor }} />
-                    Ravi
-                  </span>
+                  {season.teams.map((t) => (
+                    <span key={t.id} className="flex items-center gap-1.5">
+                      <span
+                        className="h-2.5 w-2.5 rounded-sm"
+                        style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
+                      />
+                      {getTeamShortLabel(t.id, season)}
+                    </span>
+                  ))}
                   <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
                 </>
               )
             ) : (
               <>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: srikarColor }} />
-                  Srikar
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: raviColor }} />
-                  Ravi
-                </span>
+                {season.teams.map((t) => (
+                  <span key={t.id} className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm"
+                      style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
+                    />
+                    {getTeamShortLabel(t.id, season)}
+                  </span>
+                ))}
                 {effectiveMode === "turf_visits" && (
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: contestedColor }} />
@@ -1233,7 +1310,7 @@ export function TerritoryView({
 
           <div className="divide-y divide-[var(--border)]">
             {explorers.map((exp, idx) => {
-              const color = getTeamColor(exp.team, isDark);
+              const color = getTeamColor(exp.team, isDark, season);
               const primaryValue = effectiveMode === "heatmap" ? exp.activitiesCount : exp.uniqueHexes;
               const pct = Math.max(3, (primaryValue / maxExplorerMetric) * 100);
               const active = filterAthlete === exp.name;
@@ -1319,9 +1396,9 @@ export function TerritoryView({
             <span className="text-[11px] text-[var(--text-subtle)]">
               {filterAthlete
                 ? `${filterAthlete} · click to zoom`
-                : filterTeam
-                  ? `Team ${filterTeam} · click to zoom`
-                  : "Click to zoom"}
+                  : filterTeam
+                    ? `${getTeamLabel(filterTeam, season)} · click to zoom`
+                    : "Click to zoom"}
             </span>
           </div>
 
@@ -1336,7 +1413,7 @@ export function TerritoryView({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className="h-4 w-[3px] shrink-0 rounded-full"
-                    style={{ backgroundColor: getTeamColor(ev.team, isDark) }}
+                    style={{ backgroundColor: getTeamColor(ev.team, isDark, season) }}
                   />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-[var(--text)]">
@@ -1360,7 +1437,7 @@ export function TerritoryView({
         </Card>
       </div>
 
-      <MapHelpModal open={helpOpen} onClose={handleCloseHelp} />
+      <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />
     </div>
   );
 }

@@ -1,14 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { getTeamColor } from "../lib/constants";
 import {
   type DailyReplayIndex,
   formatDateDisplay,
   formatEffort,
   splitDivergingSeries,
 } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor, getTeamShortLabel } from "../lib/seasons";
 
 interface SeasonSwingChartProps {
   replayIndex: DailyReplayIndex;
+  season: SeasonConfig;
   playDayIdx: number;
   mode: "margin" | "totals";
   isDark: boolean;
@@ -70,6 +71,7 @@ function buildSegmentedDivergingPaths(
 
 export function SeasonSwingChart({
   replayIndex,
+  season,
   playDayIdx,
   mode,
   isDark,
@@ -101,8 +103,14 @@ export function SeasonSwingChart({
   const plotW = Math.max(120, width - PAD_LEFT - PAD_RIGHT);
   const plotH = CHART_H - PAD_TOP - PAD_BOTTOM;
 
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
+  const teamAId = season.teams[0]?.id ?? replayIndex.teamIds[0] ?? "";
+  const teamBId = season.teams[1]?.id ?? replayIndex.teamIds[1] ?? "";
+  const teamALabel = teamAId ? getTeamShortLabel(teamAId, season) : "Team A";
+  const teamBLabel = teamBId ? getTeamShortLabel(teamBId, season) : "Team B";
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
+  const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
+  const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
   const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)";
   const zeroColor = isDark ? "rgba(255,255,255,0.18)" : "rgba(15,23,42,0.22)";
   const mutedColor = isDark ? "#94a3b8" : "#64748b";
@@ -126,19 +134,17 @@ export function SeasonSwingChart({
 
   const totalsGeometry = useMemo(() => {
     if (totalDays === 0) return null;
-    const maxVal = Math.max(
-      ...replayIndex.srikarCum,
-      ...replayIndex.raviCum,
-      100,
-    );
+    const aCum = replayIndex.teamCum[teamAId] ?? [];
+    const bCum = replayIndex.teamCum[teamBId] ?? [];
+    const maxVal = Math.max(...aCum, ...bCum, 100);
     const yMax = Math.ceil(maxVal / 500) * 500;
     const yOf = (val: number) => PAD_TOP + plotH * (1 - val / yMax);
-    const sLine = buildPolylinePath(replayIndex.srikarCum.map((v, i) => [xOf(i), yOf(v)]));
-    const rLine = buildPolylinePath(replayIndex.raviCum.map((v, i) => [xOf(i), yOf(v)]));
+    const aLine = buildPolylinePath(aCum.map((v, i) => [xOf(i), yOf(v)]));
+    const bLine = buildPolylinePath(bCum.map((v, i) => [xOf(i), yOf(v)]));
     const step = yMax / 4;
     const ticks = [yMax, step * 3, step * 2, step, 0];
-    return { yMax, yOf, sLine, rLine, ticks };
-  }, [replayIndex.srikarCum, replayIndex.raviCum, totalDays, plotW, plotH]);
+    return { yMax, yOf, aLine, bLine, ticks };
+  }, [replayIndex.teamCum, teamAId, teamBId, totalDays, plotW, plotH]);
 
   const dayFromClientX = (clientX: number): number => {
     const svg = svgRef.current;
@@ -261,10 +267,10 @@ export function SeasonSwingChart({
             {/* Dimmed future preview */}
             {showDimmedRight && (
               <g clipPath={`url(#${uid}-right)`} opacity={0.22}>
-                <path d={marginGeometry.posPaths.areaD} fill={srikarColor} fillOpacity={0.2} />
-                <path d={marginGeometry.posPaths.lineD} fill="none" stroke={srikarColor} strokeWidth={1.6} />
-                <path d={marginGeometry.negPaths.areaD} fill={raviColor} fillOpacity={0.2} />
-                <path d={marginGeometry.negPaths.lineD} fill="none" stroke={raviColor} strokeWidth={1.6} />
+                <path d={marginGeometry.posPaths.areaD} fill={teamAColor} fillOpacity={0.2} />
+                <path d={marginGeometry.posPaths.lineD} fill="none" stroke={teamAColor} strokeWidth={1.6} />
+                <path d={marginGeometry.negPaths.areaD} fill={teamBColor} fillOpacity={0.2} />
+                <path d={marginGeometry.negPaths.lineD} fill="none" stroke={teamBColor} strokeWidth={1.6} />
               </g>
             )}
 
@@ -272,25 +278,25 @@ export function SeasonSwingChart({
             <g clipPath={`url(#${uid}-left)`}>
               <path
                 d={marginGeometry.posPaths.areaD}
-                fill={srikarColor}
+                fill={teamAColor}
                 fillOpacity={isDark ? 0.22 : 0.16}
               />
               <path
                 d={marginGeometry.posPaths.lineD}
                 fill="none"
-                stroke={srikarColor}
+                stroke={teamAColor}
                 strokeWidth={2}
                 strokeLinejoin="round"
               />
               <path
                 d={marginGeometry.negPaths.areaD}
-                fill={raviColor}
+                fill={teamBColor}
                 fillOpacity={isDark ? 0.22 : 0.16}
               />
               <path
                 d={marginGeometry.negPaths.lineD}
                 fill="none"
-                stroke={raviColor}
+                stroke={teamBColor}
                 strokeWidth={2}
                 strokeLinejoin="round"
               />
@@ -322,49 +328,49 @@ export function SeasonSwingChart({
             )}
 
             {/* Peak markers */}
-            {replayIndex.peakRaviLead && (
+            {peakBLead && (
               <g>
                 <circle
-                  cx={xOf(replayIndex.peakRaviLead.dayIdx)}
-                  cy={marginGeometry.yOf(-replayIndex.peakRaviLead.margin)}
+                  cx={xOf(peakBLead.dayIdx)}
+                  cy={marginGeometry.yOf(-peakBLead.margin)}
                   r={3.5}
-                  fill={raviColor}
+                  fill={teamBColor}
                   stroke={surfaceColor}
                   strokeWidth={1.5}
                 />
                 {width >= 520 && (
                   <text
-                    x={xOf(replayIndex.peakRaviLead.dayIdx)}
-                    y={Math.min(PAD_TOP + plotH - 4, marginGeometry.yOf(-replayIndex.peakRaviLead.margin) + 14)}
+                    x={xOf(peakBLead.dayIdx)}
+                    y={Math.min(PAD_TOP + plotH - 4, marginGeometry.yOf(-peakBLead.margin) + 14)}
                     textAnchor="middle"
                     fontSize={9.5}
                     fill={mutedColor}
                   >
-                    Peak +{Math.round(replayIndex.peakRaviLead.margin)}
+                    Peak +{Math.round(peakBLead.margin)}
                   </text>
                 )}
               </g>
             )}
 
-            {replayIndex.peakSrikarLead && (
+            {peakALead && (
               <g>
                 <circle
-                  cx={xOf(replayIndex.peakSrikarLead.dayIdx)}
-                  cy={marginGeometry.yOf(replayIndex.peakSrikarLead.margin)}
+                  cx={xOf(peakALead.dayIdx)}
+                  cy={marginGeometry.yOf(peakALead.margin)}
                   r={3.5}
-                  fill={srikarColor}
+                  fill={teamAColor}
                   stroke={surfaceColor}
                   strokeWidth={1.5}
                 />
                 {width >= 520 && (
                   <text
-                    x={Math.min(width - PAD_RIGHT - 28, xOf(replayIndex.peakSrikarLead.dayIdx))}
-                    y={Math.max(PAD_TOP + 10, marginGeometry.yOf(replayIndex.peakSrikarLead.margin) - 8)}
+                    x={Math.min(width - PAD_RIGHT - 28, xOf(peakALead.dayIdx))}
+                    y={Math.max(PAD_TOP + 10, marginGeometry.yOf(peakALead.margin) - 8)}
                     textAnchor="middle"
                     fontSize={9.5}
                     fill={mutedColor}
                   >
-                    Peak +{Math.round(replayIndex.peakSrikarLead.margin)}
+                    Peak +{Math.round(peakALead.margin)}
                   </text>
                 )}
               </g>
@@ -402,23 +408,23 @@ export function SeasonSwingChart({
 
             {showDimmedRight && (
               <g clipPath={`url(#${uid}-right)`} opacity={0.22}>
-                <path d={totalsGeometry.sLine} fill="none" stroke={srikarColor} strokeWidth={1.8} />
-                <path d={totalsGeometry.rLine} fill="none" stroke={raviColor} strokeWidth={1.8} />
+                <path d={totalsGeometry.aLine} fill="none" stroke={teamAColor} strokeWidth={1.8} />
+                <path d={totalsGeometry.bLine} fill="none" stroke={teamBColor} strokeWidth={1.8} />
               </g>
             )}
 
             <g clipPath={`url(#${uid}-left)`}>
               <path
-                d={totalsGeometry.sLine}
+                d={totalsGeometry.aLine}
                 fill="none"
-                stroke={srikarColor}
+                stroke={teamAColor}
                 strokeWidth={2.3}
                 strokeLinejoin="round"
               />
               <path
-                d={totalsGeometry.rLine}
+                d={totalsGeometry.bLine}
                 fill="none"
-                stroke={raviColor}
+                stroke={teamBColor}
                 strokeWidth={2.3}
                 strokeLinejoin="round"
               />
@@ -426,10 +432,10 @@ export function SeasonSwingChart({
 
             {/* Legend */}
             <g transform={`translate(${width - PAD_RIGHT - 156}, 10)`}>
-              <line x1={0} y1={0} x2={12} y2={0} stroke={srikarColor} strokeWidth={2.5} strokeLinecap="round" />
-              <text x={17} y={3.5} fontSize={10.5} fill={mutedColor}>Srikar</text>
-              <line x1={74} y1={0} x2={86} y2={0} stroke={raviColor} strokeWidth={2.5} strokeLinecap="round" />
-              <text x={91} y={3.5} fontSize={10.5} fill={mutedColor}>Ravi</text>
+              <line x1={0} y1={0} x2={12} y2={0} stroke={teamAColor} strokeWidth={2.5} strokeLinecap="round" />
+              <text x={17} y={3.5} fontSize={10.5} fill={mutedColor}>{teamALabel}</text>
+              <line x1={74} y1={0} x2={86} y2={0} stroke={teamBColor} strokeWidth={2.5} strokeLinecap="round" />
+              <text x={91} y={3.5} fontSize={10.5} fill={mutedColor}>{teamBLabel}</text>
             </g>
           </>
         )}
@@ -480,7 +486,7 @@ export function SeasonSwingChart({
             cx={playheadX}
             cy={marginGeometry.yOf(activeFrame.diff)}
             r={4.5}
-            fill={activeFrame.diff >= 0 ? srikarColor : raviColor}
+            fill={activeFrame.diff >= 0 ? teamAColor : teamBColor}
             stroke={surfaceColor}
             strokeWidth={2}
           />
@@ -490,17 +496,17 @@ export function SeasonSwingChart({
           <>
             <circle
               cx={playheadX}
-              cy={totalsGeometry.yOf(activeFrame.srikarEffort)}
+              cy={totalsGeometry.yOf(activeFrame.teamEffort[teamAId] ?? 0)}
               r={4.5}
-              fill={srikarColor}
+              fill={teamAColor}
               stroke={surfaceColor}
               strokeWidth={2}
             />
             <circle
               cx={playheadX}
-              cy={totalsGeometry.yOf(activeFrame.raviEffort)}
+              cy={totalsGeometry.yOf(activeFrame.teamEffort[teamBId] ?? 0)}
               r={4.5}
-              fill={raviColor}
+              fill={teamBColor}
               stroke={surfaceColor}
               strokeWidth={2}
             />
@@ -519,20 +525,24 @@ export function SeasonSwingChart({
           </div>
           <div className="mt-1 flex items-center justify-between tabular-nums text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: srikarColor }} />
-              Srikar
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: teamAColor }} />
+              {teamALabel}
             </span>
-            <span className="font-medium text-[var(--text)]">{formatEffort(hoverFrame.srikarEffort)}</span>
+            <span className="font-medium text-[var(--text)]">
+              {formatEffort(hoverFrame.teamEffort[teamAId] ?? 0)}
+            </span>
           </div>
           <div className="flex items-center justify-between tabular-nums text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: raviColor }} />
-              Ravi
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: teamBColor }} />
+              {teamBLabel}
             </span>
-            <span className="font-medium text-[var(--text)]">{formatEffort(hoverFrame.raviEffort)}</span>
+            <span className="font-medium text-[var(--text)]">
+              {formatEffort(hoverFrame.teamEffort[teamBId] ?? 0)}
+            </span>
           </div>
           <div className="mt-1 border-t border-[var(--border)] pt-1 font-mono-num text-[10px] text-[var(--text)]">
-            {hoverFrame.diff >= 0 ? "Srikar" : "Ravi"} +{formatEffort(Math.abs(hoverFrame.diff))}
+            {hoverFrame.diff >= 0 ? teamALabel : teamBLabel} +{formatEffort(Math.abs(hoverFrame.diff))}
           </div>
           {hoverFrame.topMover && (
             <div className="mt-0.5 truncate text-[10px] text-[var(--text-subtle)]">

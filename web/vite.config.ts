@@ -7,6 +7,20 @@ import path from "node:path";
 const SHEET_CSV_URL =
   "https://docs.google.com/spreadsheets/d/e/2PACX-1vRePCvC9b_RY80n7ulOgVQQwKEWi5GZm8gDeyl7UTaTBONtAOqOsNgGGRm5R9vQtoospZ7RaPbIupBp/pub?gid=0&single=true&output=csv";
 
+function readDefaultSeasonYear(): string {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../seasons.json"), "utf-8")) as {
+      defaultYear?: number;
+    };
+    if (typeof raw.defaultYear === "number" && Number.isFinite(raw.defaultYear)) {
+      return String(raw.defaultYear);
+    }
+  } catch {
+    // Fall back if seasons.json cannot be read
+  }
+  return "2026";
+}
+
 function localApiProxyPlugin(): Plugin {
   let cachedCsv: string | null = null;
   let cachedAt = 0;
@@ -18,7 +32,7 @@ function localApiProxyPlugin(): Plugin {
       server.middlewares.use("/api/routes", (req, res) => {
         try {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
-          const year = url.searchParams.get("year") ?? "2026";
+          const year = url.searchParams.get("year") ?? readDefaultSeasonYear();
           if (!/^\d{4}$/.test(year)) {
             res.statusCode = 400;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -112,5 +126,8 @@ export default defineConfig({
   server: {
     port: 5173,
     host: "127.0.0.1",
+    fs: {
+      allow: [".."],
+    },
   },
 });

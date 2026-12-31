@@ -1,13 +1,17 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import type { SeasonConfig } from "../lib/seasons";
 
 interface MapHelpModalProps {
   open: boolean;
   onClose: () => void;
+  season: SeasonConfig;
 }
 
-export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
+export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
+  const teamALabel = season.teams[0]?.label ?? "Team A";
+  const teamBLabel = season.teams[1]?.label ?? "Team B";
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -67,8 +71,8 @@ export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
                   neither team.
                 </p>
                 <p className="mt-1 text-[var(--text-subtle)]">
-                  Example: Team Srikar passes through a hex 3 times in May and Team Ravi passes
-                  through twice. Team Srikar holds it. If Team Ravi makes a third visit, the hex
+                  Example: {teamALabel} passes through a hex 3 times in May and {teamBLabel} passes
+                  through twice. {teamALabel} holds it. If {teamBLabel} makes a third visit, the hex
                   becomes contested.
                 </p>
               </div>
@@ -78,8 +82,8 @@ export function MapHelpModal({ open, onClose }: MapHelpModalProps) {
                   The most recent visit gives the hex to that team.
                 </p>
                 <p className="mt-1 text-[var(--text-subtle)]">
-                  Example: Team Srikar visits a hex 4 times early in the month. Someone on Team
-                  Ravi rides through it on the 28th. Team Ravi holds it.
+                  Example: {teamALabel} visits a hex 4 times early in the month. Someone on{" "}
+                  {teamBLabel} rides through it on the 28th. {teamBLabel} holds it.
                 </p>
               </div>
             </div>

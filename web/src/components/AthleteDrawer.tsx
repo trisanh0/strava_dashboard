@@ -2,7 +2,6 @@ import { useEffect, useMemo } from "react";
 import { ArrowRightLeft, CreditCard, X } from "lucide-react";
 import type * as echarts from "echarts";
 import { EChart, chartThemeColors } from "./EChart";
-import { getTeamColor } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import {
   computeAthleteDossier,
@@ -10,10 +9,12 @@ import {
   formatDuration,
   formatEffort,
 } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
 
 interface AthleteDrawerProps {
   athlete: string | null;
   yearActivities: Activity[];
+  season: SeasonConfig;
   todayStr: string;
   isDark: boolean;
   onClose: () => void;
@@ -24,6 +25,7 @@ interface AthleteDrawerProps {
 export function AthleteDrawer({
   athlete,
   yearActivities,
+  season,
   todayStr,
   isDark,
   onClose,
@@ -42,13 +44,13 @@ export function AthleteDrawer({
   }, [athlete, onClose]);
 
   const dossier = useMemo(
-    () => (athlete ? computeAthleteDossier(yearActivities, athlete, todayStr) : null),
-    [athlete, yearActivities, todayStr],
+    () => (athlete ? computeAthleteDossier(yearActivities, athlete, todayStr, season) : null),
+    [athlete, yearActivities, todayStr, season],
   );
 
   const chartOption = useMemo<echarts.EChartsOption>(() => {
     if (!dossier) return {};
-    const teamColor = getTeamColor(dossier.standing.team, isDark);
+    const teamColor = getTeamColor(dossier.standing.team, isDark, season);
     const maxVal = Math.max(...dossier.monthlyEffort.map((m) => m.effort), 1);
     return {
       animation: false,
@@ -84,11 +86,11 @@ export function AthleteDrawer({
         },
       ],
     };
-  }, [dossier, tc, isDark]);
+  }, [dossier, tc, isDark, season]);
 
   if (!athlete || !dossier) return null;
 
-  const teamColor = getTeamColor(dossier.standing.team, isDark);
+  const teamColor = getTeamColor(dossier.standing.team, isDark, season);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`${dossier.standing.name} profile`}>
@@ -106,7 +108,7 @@ export function AthleteDrawer({
               </span>
               <span className="text-[var(--border-strong)]">|</span>
               <span className="text-xs text-[var(--text-muted)]">
-                Team {dossier.standing.team} · {dossier.teamSharePct.toFixed(1)}% share
+                {getTeamLabel(dossier.standing.team, season)} · {dossier.teamSharePct.toFixed(1)}% share
               </span>
             </div>
             <h2 className="mt-1 truncate text-2xl font-bold tracking-tight text-[var(--text)]">

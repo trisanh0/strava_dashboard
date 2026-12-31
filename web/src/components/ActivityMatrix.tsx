@@ -1,18 +1,22 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Card, SegmentedControl } from "./ui";
-import { COMPETITION_END, COMPETITION_START, getTeamColor } from "../lib/constants";
 import { type Activity, addDays, daysBetween, getIsoWeekday } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort, formatMonthShort } from "../lib/metrics";
+import {
+  type SeasonConfig,
+  getTeamColor,
+  getTeamMatrixRamp,
+  getTeamShortLabel,
+} from "../lib/seasons";
 
-type MatrixMode = "balance" | "All" | "Me" | "Srikar" | "Ravi";
+type MatrixMode = "balance" | "All" | "Me" | string;
 
 interface MatrixCell {
   dateStr: string;
   weekIdx: number;
   weekday: number;
-  srikarEffort: number;
-  raviEffort: number;
+  effortByTeam: Record<string, number>;
   meEffort: number;
   totalEffort: number;
   distanceKm: number;
@@ -22,6 +26,7 @@ interface MatrixCell {
 
 interface ActivityMatrixProps {
   yearActivities: Activity[];
+  season: SeasonConfig;
   todayStr: string;
   isDark: boolean;
   me?: string | null;
@@ -30,6 +35,7 @@ interface ActivityMatrixProps {
 
 export const ActivityMatrix = memo(function ActivityMatrix({
   yearActivities,
+  season,
   todayStr,
   isDark,
   me = null,
@@ -39,14 +45,28 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
+  const teamA = season.teams[0];
+  const teamB = season.teams[1];
+  const teamAId = teamA?.id ?? "";
+  const teamBId = teamB?.id ?? "";
+  const teamALabel = teamA ? getTeamShortLabel(teamA.id, season) : "Team A";
+  const teamBLabel = teamB ? getTeamShortLabel(teamB.id, season) : "Team B";
+
   useEffect(() => {
     if (!me && mode === "Me") {
       setMode("balance");
+    } else if (
+      mode !== "balance" &&
+      mode !== "All" &&
+      mode !== "Me" &&
+      !season.teams.some((t) => t.id === mode)
+    ) {
+      setMode("balance");
     }
-  }, [me, mode]);
+  }, [me, mode, season.teams]);
 
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
 
   const myTeam = useMemo(() => {
     if (!me) return null;
@@ -56,17 +76,16 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   const matrix = useMemo(() => {
     const byDate = new Map<
       string,
-      { srikar: number; ravi: number; me: number; total: number; dist: number; meDist: number; sessions: Activity[] }
+      { byTeam: Record<string, number>; me: number; total: number; dist: number; meDist: number; sessions: Activity[] }
     >();
 
     for (const a of yearActivities) {
       let bucket = byDate.get(a.dateStr);
       if (!bucket) {
-        bucket = { srikar: 0, ravi: 0, me: 0, total: 0, dist: 0, meDist: 0, sessions: [] };
+        bucket = { byTeam: {}, me: 0, total: 0, dist: 0, meDist: 0, sessions: [] };
         byDate.set(a.dateStr, bucket);
       }
-      if (a.team === "Srikar") bucket.srikar += a.effort;
-      else if (a.team === "Ravi") bucket.ravi += a.effort;
+      bucket.byTeam[a.team] = (bucket.byTeam[a.team] ?? 0) + a.effort;
       if (me && a.name === me) {
         bucket.me += a.effort;
         bucket.meDist += a.distanceKm;
@@ -78,10 +97,10 @@ export const ActivityMatrix = memo(function ActivityMatrix({
 
     const latest = yearActivities.reduce(
       (max, a) => (a.dateStr > max ? a.dateStr : max),
-      todayStr < COMPETITION_END ? todayStr : COMPETITION_END,
+      todayStr < season.end ? todayStr : season.end,
     );
-    const gridEnd = latest > COMPETITION_START ? latest : COMPETITION_END;
-    const firstMonday = addDays(COMPETITION_START, -getIsoWeekday(COMPETITION_START));
+    const gridEnd = latest > season.start ? latest : season.end;
+    const firstMonday = addDays(season.start, -getIsoWeekday(season.start));
 
     const cells: MatrixCell[] = [];
     const cellMap = new Map<string, MatrixCell>();
@@ -89,26 +108,26 @@ export const ActivityMatrix = memo(function ActivityMatrix({
     const seenMonth = new Set<string>();
 
     let maxTotal = 0;
-    let maxSrikar = 0;
-    let maxRavi = 0;
+    const maxByTeam: Record<string, number> = {};
     let maxMe = 0;
     let maxMargin = 0;
     let activeDays = 0;
     let meActiveDays = 0;
-    let srikarDaysWon = 0;
-    let raviDaysWon = 0;
+    let teamADaysWon = 0;
+    let teamBDaysWon = 0;
     let peakDay: MatrixCell | null = null;
     let peakMeDay: MatrixCell | null = null;
 
-    const totalSpan = Math.min(370, daysBetween(COMPETITION_START, gridEnd));
+    const totalSpan = Math.min(370, daysBetween(season.start, gridEnd));
     for (let i = 0; i <= totalSpan; i++) {
-      const d = addDays(COMPETITION_START, i);
+      const d = addDays(season.start, i);
       const weekIdx = Math.floor(daysBetween(firstMonday, d) / 7);
       const weekday = getIsoWeekday(d);
       const info = byDate.get(d);
 
-      const sEff = info?.srikar ?? 0;
-      const rEff = info?.ravi ?? 0;
+      const effortByTeam: Record<string, number> = info ? { ...info.byTeam } : {};
+      const aEff = effortByTeam[teamAId] ?? 0;
+      const bEff = effortByTeam[teamBId] ?? 0;
       const mEff = info?.me ?? 0;
       const tot = info?.total ?? 0;
       const dist = info?.dist ?? 0;
@@ -119,14 +138,16 @@ export const ActivityMatrix = memo(function ActivityMatrix({
 
       if (tot > 0) activeDays++;
       if (mEff > 0 || (me && sessions.some((s) => s.name === me))) meActiveDays++;
-      if (sEff > maxSrikar) maxSrikar = sEff;
-      if (rEff > maxRavi) maxRavi = rEff;
+      for (const t of season.teams) {
+        const eff = effortByTeam[t.id] ?? 0;
+        if (eff > (maxByTeam[t.id] ?? 0)) maxByTeam[t.id] = eff;
+      }
       if (mEff > maxMe) maxMe = mEff;
       if (tot > maxTotal) maxTotal = tot;
-      const margin = Math.abs(sEff - rEff);
+      const margin = Math.abs(aEff - bEff);
       if (margin > maxMargin) maxMargin = margin;
-      if (sEff > rEff + 0.01) srikarDaysWon++;
-      else if (rEff > sEff + 0.01) raviDaysWon++;
+      if (aEff > bEff + 0.01) teamADaysWon++;
+      else if (bEff > aEff + 0.01) teamBDaysWon++;
 
       const mKey = d.slice(0, 7);
       if (!seenMonth.has(mKey)) {
@@ -138,8 +159,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
         dateStr: d,
         weekIdx,
         weekday,
-        srikarEffort: sEff,
-        raviEffort: rEff,
+        effortByTeam,
         meEffort: mEff,
         totalEffort: tot,
         distanceKm: dist,
@@ -160,27 +180,30 @@ export const ActivityMatrix = memo(function ActivityMatrix({
       weeks,
       monthLabels,
       maxTotal: maxTotal || 1,
-      maxSrikar: maxSrikar || 1,
-      maxRavi: maxRavi || 1,
+      maxByTeam,
       maxMe: maxMe || 1,
       maxMargin: maxMargin || 1,
       activeDays,
       meActiveDays,
       restDays,
-      srikarDaysWon,
-      raviDaysWon,
+      teamADaysWon,
+      teamBDaysWon,
       peakDay,
       peakMeDay,
     };
-  }, [yearActivities, todayStr, me]);
+  }, [yearActivities, todayStr, me, season, teamAId, teamBId]);
 
   const emptyColor = isDark ? "#151a23" : "#edf0f5";
-  const orangeScale = isDark
-    ? ["#431407", "#9a3412", "#ea580c", "#fb923c"]
-    : ["#ffedd5", "#fdba74", "#f97316", "#c2410c"];
-  const blueScale = isDark
-    ? ["#172554", "#1d4ed8", "#3b82f6", "#60a5fa"]
-    : ["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"];
+  const teamARamp = teamAId
+    ? getTeamMatrixRamp(teamAId, isDark, season)
+    : isDark
+      ? (["#431407", "#9a3412", "#ea580c", "#fb923c"] as [string, string, string, string])
+      : (["#ffedd5", "#fdba74", "#f97316", "#c2410c"] as [string, string, string, string]);
+  const teamBRamp = teamBId
+    ? getTeamMatrixRamp(teamBId, isDark, season)
+    : isDark
+      ? (["#172554", "#1d4ed8", "#3b82f6", "#60a5fa"] as [string, string, string, string])
+      : (["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"] as [string, string, string, string]);
   const allScale = isDark
     ? ["#0c2d48", "#0369a1", "#0ea5e9", "#38bdf8"]
     : ["#e0f2fe", "#7dd3fc", "#0284c7", "#075985"];
@@ -188,28 +211,27 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   const stepIndex = (ratio: number): number =>
     ratio < 0.18 ? 0 : ratio < 0.4 ? 1 : ratio < 0.68 ? 2 : 3;
 
-  const meScale = myTeam === "Srikar" ? orangeScale : myTeam === "Ravi" ? blueScale : allScale;
+  const meScale = myTeam ? getTeamMatrixRamp(myTeam, isDark, season) : allScale;
 
   const cellColor = (cell: MatrixCell): string => {
     if (mode === "balance") {
       if (cell.totalEffort <= 0) return emptyColor;
-      const diff = cell.srikarEffort - cell.raviEffort;
+      const diff = (cell.effortByTeam[teamAId] ?? 0) - (cell.effortByTeam[teamBId] ?? 0);
       if (Math.abs(diff) < 0.01) return isDark ? "#475569" : "#94a3b8";
       const ratio = Math.min(1, Math.abs(diff) / (matrix.maxMargin * 0.72));
-      return diff > 0 ? orangeScale[stepIndex(ratio)] : blueScale[stepIndex(ratio)];
+      return diff > 0 ? teamARamp[stepIndex(ratio)] : teamBRamp[stepIndex(ratio)];
     }
     if (mode === "Me") {
       const hasMeSession = Boolean(me && cell.sessions.some((s) => s.name === me));
       if (cell.meEffort <= 0 && !hasMeSession) return emptyColor;
       return meScale[stepIndex(Math.max(0.05, cell.meEffort / (matrix.maxMe * 0.85)))];
     }
-    if (mode === "Srikar") {
-      if (cell.srikarEffort <= 0) return emptyColor;
-      return orangeScale[stepIndex(cell.srikarEffort / (matrix.maxSrikar * 0.85))];
-    }
-    if (mode === "Ravi") {
-      if (cell.raviEffort <= 0) return emptyColor;
-      return blueScale[stepIndex(cell.raviEffort / (matrix.maxRavi * 0.85))];
+    if (mode !== "All") {
+      const eff = cell.effortByTeam[mode] ?? 0;
+      if (eff <= 0) return emptyColor;
+      const ramp = getTeamMatrixRamp(mode, isDark, season);
+      const maxVal = matrix.maxByTeam[mode] || 1;
+      return ramp[stepIndex(eff / (maxVal * 0.85))];
     }
     if (cell.totalEffort <= 0) return emptyColor;
     return allScale[stepIndex(cell.totalEffort / (matrix.maxTotal * 0.85))];
@@ -236,10 +258,10 @@ export const ActivityMatrix = memo(function ActivityMatrix({
 
   const subtitle = hoverCell
     ? mode === "balance"
-      ? `${formatDateDisplay(hoverCell.dateStr)} · Srikar ${formatEffort(hoverCell.srikarEffort)} vs Ravi ${formatEffort(hoverCell.raviEffort)}${hoverCell.totalEffort > 0 ? ` · ${hoverCell.sessions.length} ${hoverCell.sessions.length === 1 ? "session" : "sessions"}` : " · Rest day"}`
+      ? `${formatDateDisplay(hoverCell.dateStr)} · ${teamALabel} ${formatEffort(hoverCell.effortByTeam[teamAId] ?? 0)} vs ${teamBLabel} ${formatEffort(hoverCell.effortByTeam[teamBId] ?? 0)}${hoverCell.totalEffort > 0 ? ` · ${hoverCell.sessions.length} ${hoverCell.sessions.length === 1 ? "session" : "sessions"}` : " · Rest day"}`
       : mode === "Me"
         ? `${formatDateDisplay(hoverCell.dateStr)} · ${formatEffort(hoverCell.meEffort)} effort · ${hoverCell.meDistanceKm.toFixed(1)} km`
-        : `${formatDateDisplay(hoverCell.dateStr)} · ${formatEffort(mode === "Srikar" ? hoverCell.srikarEffort : mode === "Ravi" ? hoverCell.raviEffort : hoverCell.totalEffort)} effort · ${hoverCell.distanceKm.toFixed(1)} km`
+        : `${formatDateDisplay(hoverCell.dateStr)} · ${formatEffort(mode === "All" ? hoverCell.totalEffort : (hoverCell.effortByTeam[mode] ?? 0))} effort · ${hoverCell.distanceKm.toFixed(1)} km`
     : mode === "balance"
       ? "Daily team lead. Click a day to see activities."
       : "Click a day to see activities.";
@@ -257,9 +279,8 @@ export const ActivityMatrix = memo(function ActivityMatrix({
           options={[
             { value: "balance", label: "Balance" },
             { value: "All", label: "All" },
-            ...(me ? [{ value: "Me" as const, label: "Me" }] : []),
-            { value: "Srikar", label: "Srikar" },
-            { value: "Ravi", label: "Ravi" },
+            ...(me ? [{ value: "Me", label: "Me" }] : []),
+            ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
           ]}
         />
       </div>
@@ -336,12 +357,12 @@ export const ActivityMatrix = memo(function ActivityMatrix({
           {mode === "balance" ? (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: srikarColor }} />
-                Srikar won <strong className="text-[var(--text)]">{matrix.srikarDaysWon}</strong>
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamAColor }} />
+                {teamALabel} won <strong className="text-[var(--text)]">{matrix.teamADaysWon}</strong>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: raviColor }} />
-                Ravi won <strong className="text-[var(--text)]">{matrix.raviDaysWon}</strong>
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamBColor }} />
+                {teamBLabel} won <strong className="text-[var(--text)]">{matrix.teamBDaysWon}</strong>
               </span>
             </>
           ) : mode === "Me" ? (
@@ -372,21 +393,26 @@ export const ActivityMatrix = memo(function ActivityMatrix({
 
         {mode === "balance" ? (
           <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-subtle)]">
-            <span>Ravi</span>
-            {[...blueScale].reverse().map((c, i) => (
+            <span>{teamBLabel}</span>
+            {[...teamBRamp].reverse().map((c, i) => (
               <span key={`b-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
             ))}
             <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: emptyColor }} title="Even / No activity" />
-            {orangeScale.map((c, i) => (
+            {teamARamp.map((c, i) => (
               <span key={`o-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
             ))}
-            <span>Srikar</span>
+            <span>{teamALabel}</span>
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-subtle)]">
             <span>Less</span>
             <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: emptyColor }} />
-            {(mode === "Me" ? meScale : mode === "Srikar" ? orangeScale : mode === "Ravi" ? blueScale : allScale).map((c, i) => (
+            {(mode === "Me"
+              ? meScale
+              : mode !== "All"
+                ? getTeamMatrixRamp(mode, isDark, season)
+                : allScale
+            ).map((c, i) => (
               <span key={`s-${i}`} className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: c }} />
             ))}
             <span>More</span>
@@ -403,7 +429,9 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 {formatDateDisplay(inspectCell.dateStr)}
               </h3>
               <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                Srikar {formatEffort(inspectCell.srikarEffort)} · Ravi {formatEffort(inspectCell.raviEffort)}
+                {season.teams
+                  .map((t) => `${t.shortLabel} ${formatEffort(inspectCell.effortByTeam[t.id] ?? 0)}`)
+                  .join(" · ")}
               </span>
             </div>
             <div className="flex items-center gap-1">
@@ -459,7 +487,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         className="h-4 w-[3px] shrink-0 rounded-full"
-                        style={{ backgroundColor: getTeamColor(a.team, isDark) }}
+                        style={{ backgroundColor: getTeamColor(a.team, isDark, season) }}
                       />
                       <button
                         type="button"

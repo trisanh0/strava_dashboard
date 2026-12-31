@@ -5,13 +5,7 @@ import { ActivityMatrix } from "../components/ActivityMatrix";
 import { EChart, chartThemeColors } from "../components/EChart";
 import { SeasonSwingChart } from "../components/SeasonSwingChart";
 import { SessionLandscape } from "../components/SessionLandscape";
-import { Card, SegmentedControl, Select } from "../components/ui";
-import {
-  COMPETITION_END,
-  COMPETITION_START,
-  GROUP_DISTANCE_GOAL,
-  getTeamColor,
-} from "../lib/constants";
+import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
 import { type Activity, addDays, daysBetween } from "../lib/data";
 import {
   type DailyReplayAthlete,
@@ -24,10 +18,16 @@ import {
   formatEffort,
   runMonteCarloWinProb,
 } from "../lib/metrics";
+import {
+  type SeasonConfig,
+  getTeamColor,
+  getTeamLabel,
+  getTeamShortLabel,
+} from "../lib/seasons";
 
 interface SeasonViewProps {
   yearActivities: Activity[];
-  year: number;
+  season: SeasonConfig;
   todayStr: string;
   isDark: boolean;
   me?: string | null;
@@ -99,17 +99,20 @@ function MiniSparkline({
 
 const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
   yearActivities,
+  season,
   isDark,
 }: {
   yearActivities: Activity[];
+  season: SeasonConfig;
   isDark: boolean;
 }) {
   const [metric, setMetric] = useState<"effort" | "sessions">("effort");
   const tc = chartThemeColors(isDark);
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
 
-  const breakdown = useMemo(() => computeWeeklyTeamBreakdown(yearActivities), [yearActivities]);
+  const breakdown = useMemo(
+    () => computeWeeklyTeamBreakdown(yearActivities, season),
+    [yearActivities, season],
+  );
 
   const option = useMemo<echarts.EChartsOption>(() => {
     const totals = breakdown.days.map((d) =>
@@ -129,10 +132,13 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
           const idx = (arr[0] as { dataIndex?: number })?.dataIndex ?? 0;
           const row = breakdown.days[idx];
           if (!row) return "";
-          if (metric === "effort") {
-            return `<strong>${row.day}</strong><br/>Srikar: ${formatEffort(row.srikarEffort)}<br/>Ravi: ${formatEffort(row.raviEffort)}<br/>Total: <strong>${formatEffort(row.totalEffort)}</strong>`;
-          }
-          return `<strong>${row.day}</strong><br/>Srikar: ${row.srikarSessions}<br/>Ravi: ${row.raviSessions}<br/>Total: <strong>${row.totalSessions}</strong>`;
+          const lines = season.teams.map((t) =>
+            metric === "effort"
+              ? `${t.shortLabel}: ${formatEffort(row.effortByTeam[t.id] ?? 0)}`
+              : `${t.shortLabel}: ${row.sessionsByTeam[t.id] ?? 0}`,
+          );
+          const tot = metric === "effort" ? formatEffort(row.totalEffort) : String(row.totalSessions);
+          return `<strong>${row.day}</strong><br/>${lines.join("<br/>")}<br/>Total: <strong>${tot}</strong>`;
         },
       },
       legend: {
@@ -157,40 +163,40 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         splitLine: { lineStyle: { color: tc.grid } },
         axisLabel: { color: tc.muted, fontSize: 9.5 },
       },
-      series: [
-        {
-          name: "Srikar",
-          type: "bar",
+      series: season.teams.map((team, idx) => {
+        const isTop = idx === season.teams.length - 1;
+        return {
+          name: team.shortLabel,
+          type: "bar" as const,
           stack: "wk",
           barMaxWidth: 32,
-          itemStyle: { color: srikarColor },
-          data: breakdown.days.map((d) =>
-            metric === "effort" ? Number(d.srikarEffort.toFixed(1)) : d.srikarSessions,
-          ),
-        },
-        {
-          name: "Ravi",
-          type: "bar",
-          stack: "wk",
-          barMaxWidth: 32,
-          itemStyle: { color: raviColor, borderRadius: [4, 4, 0, 0] },
-          label: {
-            show: true,
-            position: "top",
-            color: tc.muted,
-            fontSize: 9.5,
-            formatter: (p: unknown) => {
-              const t = totals[(p as { dataIndex: number }).dataIndex] ?? 0;
-              return String(Math.round(t));
-            },
+          itemStyle: {
+            color: getTeamColor(team.id, isDark, season),
+            ...(isTop ? { borderRadius: [4, 4, 0, 0] } : {}),
           },
+          ...(isTop
+            ? {
+                label: {
+                  show: true,
+                  position: "top" as const,
+                  color: tc.muted,
+                  fontSize: 9.5,
+                  formatter: (p: unknown) => {
+                    const t = totals[(p as { dataIndex: number }).dataIndex] ?? 0;
+                    return String(Math.round(t));
+                  },
+                },
+              }
+            : {}),
           data: breakdown.days.map((d) =>
-            metric === "effort" ? Number(d.raviEffort.toFixed(1)) : d.raviSessions,
+            metric === "effort"
+              ? Number((d.effortByTeam[team.id] ?? 0).toFixed(1))
+              : (d.sessionsByTeam[team.id] ?? 0),
           ),
-        },
-      ],
+        };
+      }),
     };
-  }, [breakdown, metric, tc, srikarColor, raviColor]);
+  }, [breakdown, metric, tc, isDark, season]);
 
   return (
     <Card className="flex flex-col justify-between gap-3">
@@ -224,7 +230,8 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         <div>
           <div className="text-[10.5px] text-[var(--text-subtle)]">Weekend lead</div>
           <div className="font-semibold text-[var(--text)]">
-            {breakdown.weekendLeader.team} +{Math.round(breakdown.weekendLeader.margin)}
+            {getTeamShortLabel(breakdown.weekendLeader.team, season)} +
+            {Math.round(breakdown.weekendLeader.margin)}
           </div>
         </div>
       </div>
@@ -234,20 +241,20 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
 
 const TeamRosterShareCard = memo(function TeamRosterShareCard({
   yearActivities,
+  season,
   winProb,
   me,
   isDark,
   onOpenAthlete,
 }: {
   yearActivities: Activity[];
+  season: SeasonConfig;
   winProb: ReturnType<typeof runMonteCarloWinProb>;
   me: string | null;
   isDark: boolean;
   onOpenAthlete: (athlete: string) => void;
 }) {
   const [hoveredName, setHoveredName] = useState<string | null>(null);
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
 
   const teams = useMemo(() => {
     const standings = computeStandings(yearActivities);
@@ -267,8 +274,8 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
         })),
       };
     };
-    return [buildTeam("Srikar"), buildTeam("Ravi")];
-  }, [yearActivities]);
+    return season.teams.map((t) => buildTeam(t.id));
+  }, [yearActivities, season.teams]);
 
   const hoveredMember = useMemo(() => {
     if (!hoveredName) return null;
@@ -288,7 +295,7 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
     return null;
   }, [me, teams]);
 
-  const srikarOpacities = isDark
+  const segmentOpacities = isDark
     ? [1, 0.82, 0.66, 0.5, 0.36, 0.24]
     : [1, 0.8, 0.64, 0.48, 0.34, 0.22];
 
@@ -304,9 +311,9 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
             title={`Monte Carlo win probability (${winProb.daysRemaining}d remaining)`}
           >
             {winProb.probabilities[0]?.pct >= 99.5
-              ? `Win prob: ${winProb.probabilities[0].team} >99%`
+              ? `Win prob: ${getTeamShortLabel(winProb.probabilities[0].team, season)} >99%`
               : `Win prob: ${winProb.probabilities
-                  .map((p) => `${p.team} ${p.pct.toFixed(0)}%`)
+                  .map((p) => `${getTeamShortLabel(p.team, season)} ${p.pct.toFixed(0)}%`)
                   .join(" · ")}`}
           </span>
         ) : (
@@ -318,13 +325,14 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
 
       <div className="space-y-3">
         {teams.map((t) => {
-          const baseColor = t.team === "Srikar" ? srikarColor : raviColor;
+          const baseColor = getTeamColor(t.team, isDark, season);
+          const teamLabel = getTeamLabel(t.team, season);
           return (
             <div key={t.team} className="space-y-1">
               <div className="flex items-baseline justify-between text-xs tabular-nums">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: baseColor }} />
-                  Team {t.team}
+                  {teamLabel}
                 </span>
                 <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
                   {formatEffort(t.total)}
@@ -346,12 +354,12 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
                       style={{
                         width: `${m.sharePct}%`,
                         backgroundColor: baseColor,
-                        opacity: dimmed ? 0.28 : (srikarOpacities[idx] ?? 0.2),
+                        opacity: dimmed ? 0.28 : (segmentOpacities[idx] ?? 0.2),
                       }}
                       className={`flex h-full min-w-[4px] items-center justify-center overflow-hidden text-[10px] font-semibold text-white transition-opacity focus:outline-none ${
                         isMe ? "ring-2 ring-inset ring-white/85" : ""
                       }`}
-                      aria-label={`${m.name} contributes ${m.sharePct.toFixed(1)}% of Team ${t.team}`}
+                      aria-label={`${m.name} contributes ${m.sharePct.toFixed(1)}% of ${teamLabel}`}
                     >
                       {m.sharePct >= 17 && (
                         <span className="truncate px-1 drop-shadow-sm">{m.name}</span>
@@ -371,7 +379,7 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
             <span className="font-semibold text-[var(--text)]">
               {hoveredMember.name}
               <span className="ml-1.5 font-normal text-[var(--text-subtle)]">
-                (Team {hoveredMember.team})
+                ({getTeamLabel(hoveredMember.team, season)})
               </span>
             </span>
             <span className="font-mono-num text-[var(--text)]">
@@ -399,16 +407,24 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
 
 export function SeasonView({
   yearActivities,
-  year,
+  season,
   todayStr,
   isDark,
   me = null,
   onOpenAthlete,
   onOpenMatchup,
 }: SeasonViewProps) {
+  const year = season.year;
+  const teamAId = season.teams[0]?.id ?? "";
+  const teamBId = season.teams[1]?.id ?? "";
+  const teamALabel = teamAId ? getTeamLabel(teamAId, season) : "Team A";
+  const teamBLabel = teamBId ? getTeamLabel(teamBId, season) : "Team B";
+  const teamAShort = teamAId ? getTeamShortLabel(teamAId, season) : "Team A";
+  const teamBShort = teamBId ? getTeamShortLabel(teamBId, season) : "Team B";
+
   const replayIndex = useMemo(
-    () => computeDailyReplayIndex(yearActivities, year),
-    [yearActivities, year],
+    () => computeDailyReplayIndex(yearActivities, season),
+    [yearActivities, season],
   );
   const lastDayIdx = Math.max(0, replayIndex.dates.length - 1);
 
@@ -416,13 +432,13 @@ export function SeasonView({
   const [ladderMetric, setLadderMetric] = useState<LadderMetric>("effort");
   const [ladderScope, setLadderScope] = useState<LadderScope>("year");
 
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
 
   const records = useMemo(() => computeSeasonRecords(yearActivities), [yearActivities]);
   const winProb = useMemo(
-    () => runMonteCarloWinProb(yearActivities, todayStr),
-    [yearActivities, todayStr],
+    () => runMonteCarloWinProb(yearActivities, todayStr, season),
+    [yearActivities, todayStr, season],
   );
 
   const safeDayIdx = lastDayIdx;
@@ -464,7 +480,7 @@ export function SeasonView({
         };
       });
     } else {
-      const endDate = frame?.dateStr ?? COMPETITION_END;
+      const endDate = frame?.dateStr ?? season.end;
       const cutoff = addDays(endDate, -29);
       const recentActs = yearActivities.filter(
         (a) => a.dateStr >= cutoff && a.dateStr <= endDate,
@@ -502,28 +518,34 @@ export function SeasonView({
   // Goal telemetry
   const goalStats = useMemo(() => {
     const totalDist = yearActivities.reduce((s, a) => s + a.distanceKm, 0);
-    const effectiveEnd = todayStr < COMPETITION_END ? todayStr : COMPETITION_END;
-    const totalDays = daysBetween(COMPETITION_START, COMPETITION_END) + 1;
-    const elapsed = Math.max(1, daysBetween(COMPETITION_START, effectiveEnd) + 1);
+    const effectiveEnd = todayStr < season.end ? todayStr : season.end;
+    const totalDays = daysBetween(season.start, season.end) + 1;
+    const elapsed = Math.max(1, daysBetween(season.start, effectiveEnd) + 1);
     const dailyRate = totalDist / elapsed;
     const projected = dailyRate * totalDays;
     return {
       totalDist,
-      pct: (totalDist / GROUP_DISTANCE_GOAL) * 100,
-      remaining: Math.max(0, GROUP_DISTANCE_GOAL - totalDist),
+      pct: (totalDist / season.groupDistanceGoal) * 100,
+      remaining: Math.max(0, season.groupDistanceGoal - totalDist),
       dailyRate,
       projected,
     };
-  }, [yearActivities, todayStr]);
+  }, [yearActivities, todayStr, season]);
 
-  const srikarPts = frame?.srikarEffort ?? 0;
-  const raviPts = frame?.raviEffort ?? 0;
-  const totalPts = srikarPts + raviPts;
-  const srikarPct = totalPts > 0 ? (srikarPts / totalPts) * 100 : 50;
-  const leadTeam = srikarPts >= raviPts ? "Srikar" : "Ravi";
-  const leadDiff = Math.abs(srikarPts - raviPts);
+  if (yearActivities.length === 0) {
+    return <EmptyState message={`No activities logged yet for ${year}.`} />;
+  }
+
+  const teamAPts = frame?.teamEffort[teamAId] ?? 0;
+  const teamBPts = frame?.teamEffort[teamBId] ?? 0;
+  const totalPts = teamAPts + teamBPts;
+  const teamAPct = totalPts > 0 ? (teamAPts / totalPts) * 100 : 50;
+  const leadTeamLabel = teamAPts >= teamBPts ? teamAShort : teamBShort;
+  const leadDiff = Math.abs(teamAPts - teamBPts);
   const activeMonth = frame?.monthNum ?? 12;
   const monthsElapsed = frame ? frame.monthNum : 12;
+  const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
+  const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
 
   const metricLabel = (row: DailyReplayAthlete): { primary: string; secondary: string } => {
     switch (ladderMetric) {
@@ -560,38 +582,38 @@ export function SeasonView({
               {year} Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
             </div>
             <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
-              {leadTeam} +{formatEffort(leadDiff)} effort
+              {leadTeamLabel} +{formatEffort(leadDiff)} effort
             </div>
           </div>
 
           <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: srikarColor }} />
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
                 <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                  Team Srikar
+                  {teamALabel}
                 </span>
               </div>
               <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                {formatEffort(srikarPts)}
+                {formatEffort(teamAPts)}
               </div>
               <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                {frame?.monthWinsSrikar ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
               </div>
             </div>
 
             <div className="min-w-0 text-right">
               <div className="inline-flex items-center justify-end gap-2">
                 <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                  Team Ravi
+                  {teamBLabel}
                 </span>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: raviColor }} />
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
               </div>
               <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                {formatEffort(raviPts)}
+                {formatEffort(teamBPts)}
               </div>
               <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                {frame?.monthWinsRavi ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
               </div>
             </div>
           </div>
@@ -600,11 +622,11 @@ export function SeasonView({
           <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
             <div
               className="h-full transition-[width] duration-300"
-              style={{ width: `${srikarPct}%`, backgroundColor: srikarColor }}
+              style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
             />
             <div
               className="h-full transition-[width] duration-300"
-              style={{ width: `${100 - srikarPct}%`, backgroundColor: raviColor }}
+              style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
             />
           </div>
 
@@ -661,13 +683,13 @@ export function SeasonView({
             />
           </div>
           <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
-            {replayIndex.peakRaviLead && (
+            {peakBLead && (
               <span>
-                Peak Ravi lead:{" "}
+                Peak {teamBShort} lead:{" "}
                 <strong className="text-[var(--text)]">
-                  +{formatEffort(replayIndex.peakRaviLead.margin)}
+                  +{formatEffort(peakBLead.margin)}
                 </strong>{" "}
-                ({formatDateDisplay(replayIndex.peakRaviLead.dateStr)})
+                ({formatDateDisplay(peakBLead.dateStr)})
               </span>
             )}
             {replayIndex.crossoverIdx !== null && (
@@ -678,11 +700,11 @@ export function SeasonView({
                 </strong>
               </span>
             )}
-            {replayIndex.peakSrikarLead && (
+            {peakALead && (
               <span>
-                Peak Srikar lead:{" "}
+                Peak {teamAShort} lead:{" "}
                 <strong className="text-[var(--text)]">
-                  +{formatEffort(replayIndex.peakSrikarLead.margin)}
+                  +{formatEffort(peakALead.margin)}
                 </strong>
               </span>
             )}
@@ -690,6 +712,7 @@ export function SeasonView({
         </div>
         <SeasonSwingChart
           replayIndex={replayIndex}
+          season={season}
           playDayIdx={safeDayIdx}
           mode={leadMode}
           isDark={isDark}
@@ -745,7 +768,7 @@ export function SeasonView({
               const info = ladderMap.byName.get(rosterEntry.name);
               if (!info) return null;
               const { row, rankIdx } = info;
-              const color = getTeamColor(row.team, isDark);
+              const color = getTeamColor(row.team, isDark, season);
               const pct = row[ladderMetric] > 0 ? Math.max(2, (row[ladderMetric] / ladderMap.maxVal) * 100) : 0;
               const { primary, secondary } = metricLabel(row);
 
@@ -840,7 +863,7 @@ export function SeasonView({
                 {Math.round(goalStats.totalDist).toLocaleString("en-US")} km
               </span>
               <span className="text-xs tabular-nums text-[var(--text-muted)]">
-                / {GROUP_DISTANCE_GOAL.toLocaleString("en-US")} km
+                / {season.groupDistanceGoal.toLocaleString("en-US")} km
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
@@ -875,6 +898,7 @@ export function SeasonView({
           {/* Team Roster Share */}
           <TeamRosterShareCard
             yearActivities={yearActivities}
+            season={season}
             winProb={winProb}
             me={me}
             isDark={isDark}
@@ -958,7 +982,7 @@ export function SeasonView({
                     {records.mostSessions.sessions}
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.mostSessions.name} · Team {records.mostSessions.team}
+                    {records.mostSessions.name} · {getTeamLabel(records.mostSessions.team, season)}
                   </div>
                 </button>
               )}
@@ -977,7 +1001,7 @@ export function SeasonView({
                     {records.longestDayStreak.days} days
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.longestDayStreak.name} · Team {records.longestDayStreak.team}
+                    {records.longestDayStreak.name} · {getTeamLabel(records.longestDayStreak.team, season)}
                   </div>
                 </button>
               )}
@@ -1010,6 +1034,7 @@ export function SeasonView({
       {/* 4. Full-Width Activity Matrix (Balance duel + Click-to-Inspect Day) */}
       <ActivityMatrix
         yearActivities={yearActivities}
+        season={season}
         todayStr={todayStr}
         isDark={isDark}
         me={me}
@@ -1021,13 +1046,14 @@ export function SeasonView({
         <div className="min-w-0 lg:col-span-6">
           <SessionLandscape
             yearActivities={yearActivities}
+            season={season}
             isDark={isDark}
             me={me}
             onOpenAthlete={onOpenAthlete}
           />
         </div>
         <div className="min-w-0 lg:col-span-6">
-          <WeeklyRhythmCard yearActivities={yearActivities} isDark={isDark} />
+          <WeeklyRhythmCard yearActivities={yearActivities} season={season} isDark={isDark} />
         </div>
       </div>
     </div>

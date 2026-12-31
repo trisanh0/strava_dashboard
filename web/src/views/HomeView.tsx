@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CreditCard, User } from "lucide-react";
 import type { TabId } from "../components/AppShell";
 import { RouteMiniMap } from "../components/RouteMiniMap";
-import { Card } from "../components/ui";
-import { getTeamColor } from "../lib/constants";
+import { Card, EmptyState } from "../components/ui";
 import type { Activity } from "../lib/data";
 import {
   type HomeWeeklyPoint,
@@ -18,11 +17,12 @@ import {
   loadLightRoutes,
   matchActivityToRoute,
 } from "../lib/polyline";
+import { type SeasonConfig, getTeamColor, getTeamLabel, getTeamShortLabel } from "../lib/seasons";
 
 interface HomeViewProps {
   me: string;
   yearActivities: Activity[];
-  year: number;
+  season: SeasonConfig;
   todayStr: string;
   isDark: boolean;
   refreshNonce?: number;
@@ -175,7 +175,7 @@ function WeeklyEffortBars({
 export function HomeView({
   me,
   yearActivities,
-  year: _year,
+  season,
   todayStr,
   isDark,
   refreshNonce = 0,
@@ -187,17 +187,17 @@ export function HomeView({
 
   useEffect(() => {
     let active = true;
-    loadLightRoutes(refreshNonce > 0).then((routes) => {
+    loadLightRoutes(season.year, refreshNonce > 0, season.routesFallback).then((routes) => {
       if (active) setLightRoutes(routes);
     });
     return () => {
       active = false;
     };
-  }, [refreshNonce]);
+  }, [season.year, season.routesFallback, refreshNonce]);
 
   const summary = useMemo(
-    () => computeHomePersonalSummary(yearActivities, me, todayStr),
-    [yearActivities, me, todayStr],
+    () => computeHomePersonalSummary(yearActivities, me, todayStr, season),
+    [yearActivities, me, todayStr, season],
   );
 
   const matchedRecent = useMemo(() => {
@@ -220,15 +220,23 @@ export function HomeView({
       .slice(0, 2);
   }, [lightRoutes, matchedRecent, me]);
 
-  if (!summary) return null;
+  if (!summary) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-3xl font-bold tracking-tight text-[var(--text)] sm:text-4xl">
+          Hello, {me}.
+        </h1>
+        <EmptyState message={`No activities logged yet in ${season.year}.`} />
+      </div>
+    );
+  }
 
   const { standing, teamScoreboard, streaks, window30d } = summary;
-  const myTeamColor = getTeamColor(standing.team, isDark);
-  const srikarColor = getTeamColor("Srikar", isDark);
-  const raviColor = getTeamColor("Ravi", isDark);
-
-  const totalTeamEffort = teamScoreboard.srikarEffort + teamScoreboard.raviEffort;
-  const srikarPct = totalTeamEffort > 0 ? (teamScoreboard.srikarEffort / totalTeamEffort) * 100 : 50;
+  const myTeamColor = getTeamColor(standing.team, isDark, season);
+  const totalTeamEffort = teamScoreboard.teamTotals.reduce((sum, t) => sum + t.effort, 0);
+  const leadTeamLabel = teamScoreboard.leadTeam
+    ? getTeamShortLabel(teamScoreboard.leadTeam, season)
+    : "";
 
   const streakTag =
     streaks.currentDayStreak > 0
@@ -273,7 +281,10 @@ export function HomeView({
             <span>
               You're <strong className={numCls}>{ordinal(standing.rank)}</strong> of{" "}
               {summary.totalAthletes} on{" "}
-              <strong className="font-semibold text-[var(--text)]">Team {standing.team}</strong> with{" "}
+              <strong className="font-semibold text-[var(--text)]">
+                {getTeamLabel(standing.team, season)}
+              </strong>{" "}
+              with{" "}
               <strong className={numCls}>{formatEffort(standing.effort)}</strong> effort
               {summary.leadOverSecond ? (
                 <>
@@ -330,22 +341,24 @@ export function HomeView({
         <div className="space-y-2 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2.5 sm:px-5">
           <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>
-                <span className="text-[var(--text-muted)]">Srikar </span>
-                <strong className="font-semibold text-[var(--text)]">
-                  {formatEffort(teamScoreboard.srikarEffort)}
-                </strong>
-              </span>
-              <span className="text-[var(--border-strong)]">·</span>
-              <span>
-                <span className="text-[var(--text-muted)]">Ravi </span>
-                <strong className="font-semibold text-[var(--text)]">
-                  {formatEffort(teamScoreboard.raviEffort)}
-                </strong>
-              </span>
-              <span className="font-mono-num hidden rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] sm:inline-block">
-                {teamScoreboard.leadTeam} +{formatEffort(teamScoreboard.leadDiff)}
-              </span>
+              {teamScoreboard.teamTotals.map((t, idx) => (
+                <span key={t.team} className="inline-flex items-center gap-x-2">
+                  {idx > 0 && <span className="text-[var(--border-strong)]">·</span>}
+                  <span>
+                    <span className="text-[var(--text-muted)]">
+                      {getTeamShortLabel(t.team, season)}{" "}
+                    </span>
+                    <strong className="font-semibold text-[var(--text)]">
+                      {formatEffort(t.effort)}
+                    </strong>
+                  </span>
+                </span>
+              ))}
+              {leadTeamLabel && (
+                <span className="font-mono-num hidden rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] sm:inline-block">
+                  {leadTeamLabel} +{formatEffort(teamScoreboard.leadDiff)}
+                </span>
+              )}
             </div>
 
             <button
@@ -359,14 +372,19 @@ export function HomeView({
           </div>
 
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
-            <div
-              className="h-full"
-              style={{ width: `${srikarPct}%`, backgroundColor: srikarColor }}
-            />
-            <div
-              className="h-full"
-              style={{ width: `${100 - srikarPct}%`, backgroundColor: raviColor }}
-            />
+            {teamScoreboard.teamTotals.map((t) => {
+              const pct =
+                totalTeamEffort > 0
+                  ? (t.effort / totalTeamEffort) * 100
+                  : 100 / Math.max(1, teamScoreboard.teamTotals.length);
+              return (
+                <div
+                  key={t.team}
+                  className="h-full"
+                  style={{ width: `${pct}%`, backgroundColor: getTeamColor(t.team, isDark, season) }}
+                />
+              );
+            })}
           </div>
         </div>
       </section>
@@ -402,7 +420,7 @@ export function HomeView({
           <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
             {summary.neighbourhood.map((row) => {
               const isMe = row.name === me;
-              const rowColor = getTeamColor(row.team, isDark);
+              const rowColor = getTeamColor(row.team, isDark, season);
               return (
                 <button
                   key={row.name}

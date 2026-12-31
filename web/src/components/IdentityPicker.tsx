@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { Check, User, X } from "lucide-react";
-import { getTeamColor } from "../lib/constants";
 import type { RosterMember } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
 
 interface IdentityPickerProps {
   mode: "splash" | "switcher";
+  season: SeasonConfig;
   rosterByTeam: Array<{ team: string; members: RosterMember[] }>;
   currentIdentity: string | null;
   isDark: boolean;
@@ -22,6 +23,7 @@ function getInitials(name: string): string {
 
 export function IdentityPicker({
   mode,
+  season,
   rosterByTeam,
   currentIdentity,
   isDark,
@@ -29,6 +31,8 @@ export function IdentityPicker({
   onSelectGuest,
   onClose,
 }: IdentityPickerProps) {
+  const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
+  const logoColorB = season.teams[1] ? getTeamColor(season.teams[1].id, isDark, season) : "#3b82f6";
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -75,13 +79,13 @@ export function IdentityPicker({
               <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
                 <path
                   d="M3.5 14.5L9 5.5"
-                  stroke="#f97316"
+                  stroke={logoColorA}
                   strokeWidth="3.2"
                   strokeLinecap="round"
                 />
                 <path
                   d="M11 14.5L16.5 5.5"
-                  stroke="#3b82f6"
+                  stroke={logoColorB}
                   strokeWidth="3.2"
                   strokeLinecap="round"
                 />
@@ -90,7 +94,7 @@ export function IdentityPicker({
                 Sleep Comp
               </span>
               <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
-                2026
+                {season.year}
               </span>
             </div>
 
@@ -125,7 +129,7 @@ export function IdentityPicker({
           {/* Dynamic Roster Grouped by Team */}
           <div className="mt-5 space-y-5">
             {rosterByTeam.map(({ team, members }) => {
-              const teamColor = getTeamColor(team, isDark);
+              const teamColor = getTeamColor(team, isDark, season);
               return (
                 <section key={team} className="space-y-2">
                   <div className="flex items-center gap-2">
@@ -135,7 +139,7 @@ export function IdentityPicker({
                       aria-hidden="true"
                     />
                     <h2 className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Team {team}
+                      {getTeamLabel(team, season)}
                     </h2>
                   </div>
 

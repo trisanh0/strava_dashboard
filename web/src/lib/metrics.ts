@@ -1,6 +1,4 @@
 import {
-  COMPETITION_END,
-  COMPETITION_START,
   DAYS_OF_WEEK,
   DISTANCE_LANDMARKS,
   type DistanceLandmark,
@@ -8,6 +6,7 @@ import {
   N_SIMULATIONS,
 } from "./constants";
 import { type Activity, addDays, daysBetween, getIsoWeekday } from "./data";
+import type { SeasonConfig } from "./seasons";
 
 export interface FilterState {
   startDate: string;
@@ -469,7 +468,11 @@ export interface PersonalWrapped {
   closestRival: { name: string; gap: number; isAhead: boolean } | null;
 }
 
-export function computePersonalWrapped(yearActs: Activity[], athlete: string, year: number): PersonalWrapped | null {
+export function computePersonalWrapped(
+  yearActs: Activity[],
+  athlete: string,
+  season: SeasonConfig,
+): PersonalWrapped | null {
   const athleteActs = yearActs.filter((a) => a.name === athlete);
   if (athleteActs.length === 0) return null;
 
@@ -483,7 +486,7 @@ export function computePersonalWrapped(yearActs: Activity[], athlete: string, ye
 
   const monthArr = new Array<number>(12).fill(0);
   const weekArr = new Array<number>(53).fill(0);
-  const startMonday = getMondayKey(COMPETITION_START);
+  const startMonday = getMondayKey(season.start);
   const sportEff = new Map<string, number>();
   const dayCounts = new Array<number>(7).fill(0);
   const uniqueDays = new Set<string>();
@@ -547,7 +550,7 @@ export function computePersonalWrapped(yearActs: Activity[], athlete: string, ye
   }
 
   return {
-    year,
+    year: season.year,
     name: row.name,
     team: row.team,
     rank: row.rank,
@@ -704,9 +707,13 @@ export interface WinProbResult {
   settled: boolean;
 }
 
-export function runMonteCarloWinProb(yearActs: Activity[], todayStr: string): WinProbResult {
+export function runMonteCarloWinProb(
+  yearActs: Activity[],
+  todayStr: string,
+  season: SeasonConfig,
+): WinProbResult {
   const standings = computeTeamStandings(yearActs);
-  const daysRemaining = daysBetween(todayStr, COMPETITION_END);
+  const daysRemaining = daysBetween(todayStr, season.end);
 
   if (standings.length === 0) {
     return { daysRemaining, probabilities: [], settled: true };
@@ -817,68 +824,74 @@ export function getMonthlyWinnerHistory(
 
 export interface TeamLeadSeries {
   dates: string[];
-  srikarCum: number[];
-  raviCum: number[];
-  /** srikarCum - raviCum (positive = Srikar ahead, negative = Ravi ahead) */
+  teamIds: string[];
+  teamCum: Record<string, number[]>;
+  /** teamCum[teamA] - teamCum[teamB] (positive = teamA ahead, negative = teamB ahead) */
   diff: number[];
-  peakRaviLead: { dateStr: string; margin: number } | null;
-  peakSrikarLead: { dateStr: string; margin: number } | null;
+  peakLeadByTeam: Record<string, { dateStr: string; margin: number } | null>;
   /** Last date the cumulative lead switched to the eventual leader */
   crossoverDate: string | null;
 }
 
-export function computeTeamLeadSeries(yearActs: Activity[]): TeamLeadSeries {
+export function computeTeamLeadSeries(yearActs: Activity[], season: SeasonConfig): TeamLeadSeries {
+  const teamIds = season.teams.map((t) => t.id);
+  const teamA = teamIds[0] ?? "";
+  const teamB = teamIds[1] ?? "";
+  const emptyCum: Record<string, number[]> = {};
+  const emptyPeaks: Record<string, { dateStr: string; margin: number } | null> = {};
+  for (const tid of teamIds) {
+    emptyCum[tid] = [];
+    emptyPeaks[tid] = null;
+  }
+
   if (yearActs.length === 0) {
     return {
       dates: [],
-      srikarCum: [],
-      raviCum: [],
+      teamIds,
+      teamCum: emptyCum,
       diff: [],
-      peakRaviLead: null,
-      peakSrikarLead: null,
+      peakLeadByTeam: emptyPeaks,
       crossoverDate: null,
     };
   }
 
   let start = yearActs[0].dateStr;
   let end = yearActs[0].dateStr;
-  const dailySrikar = new Map<string, number>();
-  const dailyRavi = new Map<string, number>();
+  const dailyByTeam: Record<string, Map<string, number>> = {};
+  for (const tid of teamIds) dailyByTeam[tid] = new Map<string, number>();
 
   for (const a of yearActs) {
     if (a.dateStr < start) start = a.dateStr;
     if (a.dateStr > end) end = a.dateStr;
-    if (a.team === "Srikar") dailySrikar.set(a.dateStr, (dailySrikar.get(a.dateStr) ?? 0) + a.effort);
-    else if (a.team === "Ravi") dailyRavi.set(a.dateStr, (dailyRavi.get(a.dateStr) ?? 0) + a.effort);
+    const dm = dailyByTeam[a.team];
+    if (dm) dm.set(a.dateStr, (dm.get(a.dateStr) ?? 0) + a.effort);
   }
 
   const dates: string[] = [];
-  const srikarCum: number[] = [];
-  const raviCum: number[] = [];
+  const teamCum: Record<string, number[]> = emptyCum;
+  const runningByTeam: Record<string, number> = {};
+  for (const tid of teamIds) runningByTeam[tid] = 0;
   const diff: number[] = [];
-
-  let sRun = 0;
-  let rRun = 0;
-  let peakRaviLead: TeamLeadSeries["peakRaviLead"] = null;
-  let peakSrikarLead: TeamLeadSeries["peakSrikarLead"] = null;
+  const peakLeadByTeam: Record<string, { dateStr: string; margin: number } | null> = emptyPeaks;
 
   const totalDays = Math.min(400, daysBetween(start, end));
   for (let i = 0; i <= totalDays; i++) {
     const d = addDays(start, i);
-    sRun += dailySrikar.get(d) ?? 0;
-    rRun += dailyRavi.get(d) ?? 0;
-    const delta = sRun - rRun;
-
     dates.push(d);
-    srikarCum.push(Number(sRun.toFixed(2)));
-    raviCum.push(Number(rRun.toFixed(2)));
+    for (const tid of teamIds) {
+      runningByTeam[tid] = (runningByTeam[tid] ?? 0) + (dailyByTeam[tid]?.get(d) ?? 0);
+      teamCum[tid].push(Number(runningByTeam[tid].toFixed(2)));
+    }
+    const aRun = runningByTeam[teamA] ?? 0;
+    const bRun = runningByTeam[teamB] ?? 0;
+    const delta = aRun - bRun;
     diff.push(Number(delta.toFixed(2)));
 
-    if (delta > 0 && (!peakSrikarLead || delta > peakSrikarLead.margin)) {
-      peakSrikarLead = { dateStr: d, margin: delta };
+    if (teamA && delta > 0 && (!peakLeadByTeam[teamA] || delta > peakLeadByTeam[teamA]!.margin)) {
+      peakLeadByTeam[teamA] = { dateStr: d, margin: delta };
     }
-    if (delta < 0 && (!peakRaviLead || Math.abs(delta) > peakRaviLead.margin)) {
-      peakRaviLead = { dateStr: d, margin: Math.abs(delta) };
+    if (teamB && delta < 0 && (!peakLeadByTeam[teamB] || Math.abs(delta) > peakLeadByTeam[teamB]!.margin)) {
+      peakLeadByTeam[teamB] = { dateStr: d, margin: Math.abs(delta) };
     }
   }
 
@@ -894,7 +907,7 @@ export function computeTeamLeadSeries(yearActs: Activity[]): TeamLeadSeries {
     }
   }
 
-  return { dates, srikarCum, raviCum, diff, peakRaviLead, peakSrikarLead, crossoverDate };
+  return { dates, teamIds, teamCum, diff, peakLeadByTeam, crossoverDate };
 }
 
 export interface AthleteSparkRow extends AthleteStanding {
@@ -1133,6 +1146,7 @@ export function computeAthleteDossier(
   yearActs: Activity[],
   athlete: string,
   todayStr: string,
+  season: SeasonConfig,
 ): AthleteDossier | null {
   const standings = computeStandings(yearActs);
   const standing = standings.find((s) => s.name === athlete);
@@ -1177,13 +1191,15 @@ export function computeAthleteDossier(
     .sort((a, b) => b.dateStr.localeCompare(a.dateStr))
     .slice(0, 6);
 
+  const streakRef = todayStr < season.end ? todayStr : season.end;
+
   return {
     standing,
     totalAthletes: standings.length,
     teamSharePct: teamTotal > 0 ? (standing.effort / teamTotal) * 100 : 0,
     streaks: computeStreaks(
       acts.map((a) => a.dateStr),
-      todayStr,
+      streakRef,
     ),
     monthlyEffort: monthArr.map((effort, i) => ({ monthLabel: MONTH_SHORT[i], effort })),
     sports: Array.from(sportMap.entries())
@@ -1244,15 +1260,13 @@ export interface DailyReplayAthlete {
 export interface DailyReplayFrame {
   dateStr: string;
   monthNum: number;
-  srikarEffort: number;
-  raviEffort: number;
+  teamEffort: Record<string, number>;
   diff: number;
   distanceKm: number;
   timeMin: number;
   elevationM: number;
   sessions: number;
-  monthWinsSrikar: number;
-  monthWinsRavi: number;
+  monthWinsByTeam: Record<string, number>;
   topMover: { name: string; team: string; effort: number; type: string } | null;
   athletes: DailyReplayAthlete[];
 }
@@ -1265,38 +1279,46 @@ export interface DailyReplayRosterEntry {
 
 export interface DailyReplayIndex {
   dates: string[];
+  teamIds: string[];
   frames: DailyReplayFrame[];
   roster: DailyReplayRosterEntry[];
   monthEndIndices: Array<{ monthNum: number; label: string; dayIdx: number }>;
   monthStartIndices: Array<{ monthNum: number; label: string; dayIdx: number }>;
-  peakRaviLead: { dateStr: string; margin: number; dayIdx: number } | null;
-  peakSrikarLead: { dateStr: string; margin: number; dayIdx: number } | null;
+  peakLeadByTeam: Record<string, { dateStr: string; margin: number; dayIdx: number } | null>;
   crossoverIdx: number | null;
-  srikarCum: number[];
-  raviCum: number[];
+  teamCum: Record<string, number[]>;
   diffSeries: number[];
 }
 
-export function computeDailyReplayIndex(yearActs: Activity[], _year: number): DailyReplayIndex {
+export function computeDailyReplayIndex(yearActs: Activity[], season: SeasonConfig): DailyReplayIndex {
+  const teamIds = season.teams.map((t) => t.id);
+  const teamA = teamIds[0] ?? "";
+  const teamB = teamIds[1] ?? "";
+  const emptyCum: Record<string, number[]> = {};
+  const emptyPeaks: Record<string, { dateStr: string; margin: number; dayIdx: number } | null> = {};
+  for (const tid of teamIds) {
+    emptyCum[tid] = [];
+    emptyPeaks[tid] = null;
+  }
+
   if (yearActs.length === 0) {
     return {
       dates: [],
+      teamIds,
       frames: [],
       roster: [],
       monthEndIndices: [],
       monthStartIndices: [],
-      peakRaviLead: null,
-      peakSrikarLead: null,
+      peakLeadByTeam: emptyPeaks,
       crossoverIdx: null,
-      srikarCum: [],
-      raviCum: [],
+      teamCum: emptyCum,
       diffSeries: [],
     };
   }
 
-  const start = COMPETITION_START;
+  const start = season.start;
   const maxActDate = yearActs.reduce((m, a) => (a.dateStr > m ? a.dateStr : m), start);
-  const end = maxActDate < COMPETITION_END ? maxActDate : COMPETITION_END;
+  const end = maxActDate < season.end ? maxActDate : season.end;
 
   const finalStandings = computeStandings(yearActs);
   const monthlySparkByAthlete = new Map<string, number[]>();
@@ -1339,23 +1361,22 @@ export function computeDailyReplayIndex(yearActs: Activity[], _year: number): Da
     });
   }
 
-  const monthTeamTotals = new Map<number, { srikar: number; ravi: number }>();
+  const monthTeamTotals = new Map<number, Record<string, number>>();
   const dates: string[] = [];
   const frames: DailyReplayFrame[] = [];
-  const srikarCum: number[] = [];
-  const raviCum: number[] = [];
+  const teamCum: Record<string, number[]> = emptyCum;
+  const runningByTeam: Record<string, number> = {};
+  for (const tid of teamIds) runningByTeam[tid] = 0;
   const diffSeries: number[] = [];
   const monthStartIndices: Array<{ monthNum: number; label: string; dayIdx: number }> = [];
   const monthEndMap = new Map<number, number>();
 
-  let sRun = 0;
-  let rRun = 0;
   let distRun = 0;
   let timeRun = 0;
   let elevRun = 0;
   let sessRun = 0;
-  let peakRaviLead: DailyReplayIndex["peakRaviLead"] = null;
-  let peakSrikarLead: DailyReplayIndex["peakSrikarLead"] = null;
+  const peakLeadByTeam: Record<string, { dateStr: string; margin: number; dayIdx: number } | null> =
+    emptyPeaks;
 
   const totalDays = Math.min(400, Math.max(0, daysBetween(start, end)));
   for (let i = 0; i <= totalDays; i++) {
@@ -1374,16 +1395,13 @@ export function computeDailyReplayIndex(yearActs: Activity[], _year: number): Da
     let topMover: DailyReplayFrame["topMover"] = null;
 
     if (dayActs && dayActs.length > 0) {
-      const mTot = monthTeamTotals.get(monthNum) ?? { srikar: 0, ravi: 0 };
+      const mTot = monthTeamTotals.get(monthNum) ?? {};
       const dailyEffByAthlete = new Map<string, { effort: number; team: string; type: string }>();
 
       for (const a of dayActs) {
-        if (a.team === "Srikar") {
-          sRun += a.effort;
-          mTot.srikar += a.effort;
-        } else if (a.team === "Ravi") {
-          rRun += a.effort;
-          mTot.ravi += a.effort;
+        if (teamIds.includes(a.team)) {
+          runningByTeam[a.team] = (runningByTeam[a.team] ?? 0) + a.effort;
+          mTot[a.team] = (mTot[a.team] ?? 0) + a.effort;
         }
         distRun += a.distanceKm;
         timeRun += a.timeMin;
@@ -1415,13 +1433,26 @@ export function computeDailyReplayIndex(yearActs: Activity[], _year: number): Da
       }
     }
 
-    let monthWinsSrikar = 0;
-    let monthWinsRavi = 0;
+    const monthWinsByTeam: Record<string, number> = {};
+    for (const tid of teamIds) monthWinsByTeam[tid] = 0;
     for (const [m, tot] of monthTeamTotals.entries()) {
       if (m > monthNum) continue;
-      if (tot.srikar === 0 && tot.ravi === 0) continue;
-      if (tot.srikar >= tot.ravi) monthWinsSrikar++;
-      else monthWinsRavi++;
+      let bestTeam: string | null = null;
+      let bestVal = 0;
+      let tied = false;
+      for (const tid of teamIds) {
+        const val = tot[tid] ?? 0;
+        if (val > bestVal) {
+          bestVal = val;
+          bestTeam = tid;
+          tied = false;
+        } else if (val === bestVal && val > 0) {
+          tied = true;
+        }
+      }
+      if (bestTeam && bestVal > 0 && !tied) {
+        monthWinsByTeam[bestTeam] = (monthWinsByTeam[bestTeam] ?? 0) + 1;
+      }
     }
 
     const athletes: DailyReplayAthlete[] = Array.from(runningByAthlete.values())
@@ -1437,34 +1468,34 @@ export function computeDailyReplayIndex(yearActs: Activity[], _year: number): Da
       .sort((a, b) => b.effort - a.effort || b.distanceKm - a.distanceKm || a.name.localeCompare(b.name))
       .map((a, idx) => ({ ...a, rank: idx + 1 }));
 
-    const delta = Number((sRun - rRun).toFixed(2));
-    const sVal = Number(sRun.toFixed(2));
-    const rVal = Number(rRun.toFixed(2));
+    const teamEffort: Record<string, number> = {};
+    for (const tid of teamIds) {
+      const val = Number((runningByTeam[tid] ?? 0).toFixed(2));
+      teamEffort[tid] = val;
+      teamCum[tid].push(val);
+    }
 
+    const delta = Number(((teamEffort[teamA] ?? 0) - (teamEffort[teamB] ?? 0)).toFixed(2));
     dates.push(d);
-    srikarCum.push(sVal);
-    raviCum.push(rVal);
     diffSeries.push(delta);
 
-    if (delta > 0 && (!peakSrikarLead || delta > peakSrikarLead.margin)) {
-      peakSrikarLead = { dateStr: d, margin: delta, dayIdx: i };
+    if (teamA && delta > 0 && (!peakLeadByTeam[teamA] || delta > peakLeadByTeam[teamA]!.margin)) {
+      peakLeadByTeam[teamA] = { dateStr: d, margin: delta, dayIdx: i };
     }
-    if (delta < 0 && (!peakRaviLead || Math.abs(delta) > peakRaviLead.margin)) {
-      peakRaviLead = { dateStr: d, margin: Math.abs(delta), dayIdx: i };
+    if (teamB && delta < 0 && (!peakLeadByTeam[teamB] || Math.abs(delta) > peakLeadByTeam[teamB]!.margin)) {
+      peakLeadByTeam[teamB] = { dateStr: d, margin: Math.abs(delta), dayIdx: i };
     }
 
     frames.push({
       dateStr: d,
       monthNum,
-      srikarEffort: sVal,
-      raviEffort: rVal,
+      teamEffort,
       diff: delta,
       distanceKm: distRun,
       timeMin: timeRun,
       elevationM: elevRun,
       sessions: sessRun,
-      monthWinsSrikar,
-      monthWinsRavi,
+      monthWinsByTeam,
       topMover,
       athletes,
     });
@@ -1488,15 +1519,14 @@ export function computeDailyReplayIndex(yearActs: Activity[], _year: number): Da
 
   return {
     dates,
+    teamIds,
     frames,
     roster,
     monthEndIndices,
     monthStartIndices,
-    peakRaviLead,
-    peakSrikarLead,
+    peakLeadByTeam,
     crossoverIdx,
-    srikarCum,
-    raviCum,
+    teamCum,
     diffSeries,
   };
 }
@@ -1531,11 +1561,9 @@ export function computeMilestoneCrossingDates(
 export interface WeeklyTeamDayStat {
   day: string;
   shortDay: string;
-  srikarEffort: number;
-  raviEffort: number;
+  effortByTeam: Record<string, number>;
+  sessionsByTeam: Record<string, number>;
   totalEffort: number;
-  srikarSessions: number;
-  raviSessions: number;
   totalSessions: number;
 }
 
@@ -1546,54 +1574,66 @@ export interface WeeklyTeamBreakdown {
   weekendLeader: { team: string; margin: number };
 }
 
-export function computeWeeklyTeamBreakdown(acts: Activity[]): WeeklyTeamBreakdown {
+export function computeWeeklyTeamBreakdown(
+  acts: Activity[],
+  season: SeasonConfig,
+): WeeklyTeamBreakdown {
   const short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const days: WeeklyTeamDayStat[] = DAYS_OF_WEEK.map((day, idx) => ({
-    day,
-    shortDay: short[idx],
-    srikarEffort: 0,
-    raviEffort: 0,
-    totalEffort: 0,
-    srikarSessions: 0,
-    raviSessions: 0,
-    totalSessions: 0,
-  }));
+  const teamIds = season.teams.map((t) => t.id);
+
+  const days: WeeklyTeamDayStat[] = DAYS_OF_WEEK.map((day, idx) => {
+    const effortByTeam: Record<string, number> = {};
+    const sessionsByTeam: Record<string, number> = {};
+    for (const tid of teamIds) {
+      effortByTeam[tid] = 0;
+      sessionsByTeam[tid] = 0;
+    }
+    return {
+      day,
+      shortDay: short[idx],
+      effortByTeam,
+      sessionsByTeam,
+      totalEffort: 0,
+      totalSessions: 0,
+    };
+  });
 
   for (const a of acts) {
     if (a.weekday < 0 || a.weekday >= 7) continue;
     const d = days[a.weekday];
     d.totalEffort += a.effort;
     d.totalSessions += 1;
-    if (a.team === "Srikar") {
-      d.srikarEffort += a.effort;
-      d.srikarSessions += 1;
-    } else if (a.team === "Ravi") {
-      d.raviEffort += a.effort;
-      d.raviSessions += 1;
+    if (teamIds.includes(a.team)) {
+      d.effortByTeam[a.team] = (d.effortByTeam[a.team] ?? 0) + a.effort;
+      d.sessionsByTeam[a.team] = (d.sessionsByTeam[a.team] ?? 0) + 1;
     }
   }
 
   let peakDay = days[0];
   let totalEff = 0;
-  let wkndSrikar = 0;
-  let wkndRavi = 0;
+  const wkndByTeam: Record<string, number> = {};
+  for (const tid of teamIds) wkndByTeam[tid] = 0;
 
   for (let i = 0; i < days.length; i++) {
     const d = days[i];
     if (d.totalEffort > peakDay.totalEffort) peakDay = d;
     totalEff += d.totalEffort;
     if (i >= 5) {
-      wkndSrikar += d.srikarEffort;
-      wkndRavi += d.raviEffort;
+      for (const tid of teamIds) {
+        wkndByTeam[tid] = (wkndByTeam[tid] ?? 0) + (d.effortByTeam[tid] ?? 0);
+      }
     }
   }
 
-  const wkndTotal = wkndSrikar + wkndRavi;
+  const wkndRanked = teamIds
+    .map((tid) => ({ team: tid, effort: wkndByTeam[tid] ?? 0 }))
+    .sort((a, b) => b.effort - a.effort);
+  const wkndTotal = wkndRanked.reduce((sum, r) => sum + r.effort, 0);
   const weekendEffortPct = totalEff > 0 ? (wkndTotal / totalEff) * 100 : 0;
   const weekendLeader =
-    wkndSrikar >= wkndRavi
-      ? { team: "Srikar", margin: wkndSrikar - wkndRavi }
-      : { team: "Ravi", margin: wkndRavi - wkndSrikar };
+    wkndRanked.length >= 2
+      ? { team: wkndRanked[0].team, margin: wkndRanked[0].effort - wkndRanked[1].effort }
+      : { team: wkndRanked[0]?.team ?? "", margin: wkndRanked[0]?.effort ?? 0 };
 
   return { days, peakDay, weekendEffortPct, weekendLeader };
 }
@@ -1642,10 +1682,21 @@ export interface RosterMember {
 
 export function computeRosterByTeam(
   yearActs: Activity[],
+  season: SeasonConfig,
 ): Array<{ team: string; members: RosterMember[] }> {
-  const standings = computeStandings(yearActs);
+  const teamIds = season.teams.map((t) => t.id);
   const groups = new Map<string, RosterMember[]>();
 
+  if (yearActs.length === 0) {
+    return season.teams.map((t) => ({
+      team: t.id,
+      members: [...t.members]
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ name, team: t.id, rank: 0, effort: 0, sessions: 0 })),
+    }));
+  }
+
+  const standings = computeStandings(yearActs);
   for (const s of standings) {
     const list = groups.get(s.team) ?? [];
     list.push({
@@ -1659,9 +1710,8 @@ export function computeRosterByTeam(
   }
 
   const teamOrder = (team: string) => {
-    if (team === "Srikar") return 0;
-    if (team === "Ravi") return 1;
-    return 2;
+    const idx = teamIds.indexOf(team);
+    return idx >= 0 ? idx : teamIds.length;
   };
 
   return Array.from(groups.entries())
@@ -1719,16 +1769,14 @@ export interface HomePersonalSummary {
   streaks: StreakInfo;
   lastActiveDateStr: string;
   teamScoreboard: {
-    srikarEffort: number;
-    raviEffort: number;
-    leadTeam: "Srikar" | "Ravi";
+    teamTotals: Array<{ team: string; effort: number }>;
+    leadTeam: string;
     leadDiff: number;
     myTeamEffort: number;
     oppTeamEffort: number;
     oppTeamName: string;
     latestMonthLabel: string;
-    latestMonthSrikar: number;
-    latestMonthRavi: number;
+    latestMonthByTeam: Record<string, number>;
   };
   window7d: HomeWindowStats;
   window30d: HomeWindowStats;
@@ -1744,6 +1792,7 @@ export function computeHomePersonalSummary(
   yearActs: Activity[],
   athlete: string,
   todayStr: string,
+  season: SeasonConfig,
 ): HomePersonalSummary | null {
   const standings = computeStandings(yearActs);
   const standing = standings.find((s) => s.name === athlete);
@@ -1752,6 +1801,7 @@ export function computeHomePersonalSummary(
   const myActs = yearActs.filter((a) => a.name === athlete);
   if (myActs.length === 0) return null;
 
+  const teamIds = season.teams.map((t) => t.id);
   const teamTotal = standings
     .filter((s) => s.team === standing.team)
     .reduce((sum, s) => sum + s.effort, 0);
@@ -1760,36 +1810,39 @@ export function computeHomePersonalSummary(
     (a, b) => b.dateStr.localeCompare(a.dateStr) || b.effort - a.effort,
   );
   const lastActiveDateStr = mySorted[0].dateStr;
+  const endRef = todayStr < season.end ? todayStr : season.end;
   const streaks = computeStreaks(
     myActs.map((a) => a.dateStr),
-    todayStr,
+    endRef,
   );
 
   // Team scoreboard (season + latest active month)
-  let srikarEffort = 0;
-  let raviEffort = 0;
+  const totalsByTeam: Record<string, number> = {};
+  for (const tid of teamIds) totalsByTeam[tid] = 0;
   let latestMonthNum = 0;
-  const monthTeamMap = new Map<number, { srikar: number; ravi: number }>();
+  const monthTeamMap = new Map<number, Record<string, number>>();
 
   for (const a of yearActs) {
-    if (a.team === "Srikar") srikarEffort += a.effort;
-    else if (a.team === "Ravi") raviEffort += a.effort;
+    if (teamIds.includes(a.team)) {
+      totalsByTeam[a.team] = (totalsByTeam[a.team] ?? 0) + a.effort;
+    }
     if (a.monthNum > latestMonthNum) latestMonthNum = a.monthNum;
-    const entry = monthTeamMap.get(a.monthNum) ?? { srikar: 0, ravi: 0 };
-    if (a.team === "Srikar") entry.srikar += a.effort;
-    else if (a.team === "Ravi") entry.ravi += a.effort;
+    const entry = monthTeamMap.get(a.monthNum) ?? {};
+    if (teamIds.includes(a.team)) {
+      entry[a.team] = (entry[a.team] ?? 0) + a.effort;
+    }
     monthTeamMap.set(a.monthNum, entry);
   }
 
-  const leadTeam: "Srikar" | "Ravi" = srikarEffort >= raviEffort ? "Srikar" : "Ravi";
-  const leadDiff = Math.abs(srikarEffort - raviEffort);
-  const isSrikar = standing.team === "Srikar";
-  const oppTeamName = isSrikar ? "Ravi" : "Srikar";
-  const myTeamEffort = isSrikar ? srikarEffort : standing.team === "Ravi" ? raviEffort : 0;
-  const oppTeamEffort = isSrikar ? raviEffort : standing.team === "Ravi" ? srikarEffort : 0;
-  const latestMonthData = monthTeamMap.get(latestMonthNum) ?? { srikar: 0, ravi: 0 };
-
-  const endRef = todayStr < COMPETITION_END ? todayStr : COMPETITION_END;
+  const teamTotals = teamIds.map((team) => ({ team, effort: totalsByTeam[team] ?? 0 }));
+  const rankedTeams = [...teamTotals].sort((a, b) => b.effort - a.effort);
+  const leadTeam = rankedTeams[0]?.team ?? "";
+  const leadDiff = rankedTeams.length >= 2 ? rankedTeams[0].effort - rankedTeams[1].effort : 0;
+  const oppEntry = teamTotals.find((t) => t.team !== standing.team);
+  const oppTeamName = oppEntry?.team ?? "";
+  const myTeamEffort = totalsByTeam[standing.team] ?? 0;
+  const oppTeamEffort = oppEntry?.effort ?? 0;
+  const latestMonthByTeam = monthTeamMap.get(latestMonthNum) ?? {};
 
   const computeWindow = (days: number): HomeWindowStats => {
     const start = addDays(endRef, -(days - 1));
@@ -1874,16 +1927,14 @@ export function computeHomePersonalSummary(
     streaks,
     lastActiveDateStr,
     teamScoreboard: {
-      srikarEffort,
-      raviEffort,
+      teamTotals,
       leadTeam,
       leadDiff,
       myTeamEffort,
       oppTeamEffort,
       oppTeamName,
       latestMonthLabel: latestMonthNum > 0 ? formatMonthShort(latestMonthNum) : "",
-      latestMonthSrikar: latestMonthData.srikar,
-      latestMonthRavi: latestMonthData.ravi,
+      latestMonthByTeam,
     },
     window7d,
     window30d,

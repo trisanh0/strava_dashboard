@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import type * as echarts from "echarts";
 import { EChart, chartThemeColors } from "../components/EChart";
 import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
-import { getTeamColor } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import {
   computeCumulativeRace,
@@ -18,9 +17,11 @@ import {
   formatMonthShort,
   splitDivergingSeries,
 } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 interface MatchupsViewProps {
   yearActivities: Activity[];
+  season: SeasonConfig;
   athlete1: string;
   athlete2: string;
   me?: string | null;
@@ -29,18 +30,28 @@ interface MatchupsViewProps {
   isDark: boolean;
 }
 
-function chooseContrastPair(team1: string, team2: string, isDark: boolean): [string, string] {
+function chooseContrastPair(
+  team1: string,
+  team2: string,
+  isDark: boolean,
+  season: SeasonConfig,
+): [string, string] {
   if (team1 !== team2) {
-    return [getTeamColor(team1, isDark), getTeamColor(team2, isDark)];
+    return [getTeamColor(team1, isDark, season), getTeamColor(team2, isDark, season)];
   }
-  if (team1 === "Ravi") {
-    return [isDark ? "#3b82f6" : "#2563eb", "#f43f5e"];
-  }
-  return [isDark ? "#f97316" : "#ea580c", isDark ? "#38bdf8" : "#0284c7"];
+  const base = getTeamColor(team1, isDark, season);
+  const alt =
+    season.teams[1]?.id === team1
+      ? "#f43f5e"
+      : isDark
+        ? "#38bdf8"
+        : "#0284c7";
+  return [base, alt];
 }
 
 export function MatchupsView({
   yearActivities,
+  season,
   athlete1,
   athlete2,
   me = null,
@@ -73,7 +84,14 @@ export function MatchupsView({
   const row1 = standings.find((s) => s.name === a1);
   const row2 = standings.find((s) => s.name === a2);
 
-  const [color1, color2] = chooseContrastPair(row1?.team ?? "Ravi", row2?.team ?? "Srikar", isDark);
+  const teamAId = season.teams[0]?.id ?? "";
+  const teamBId = season.teams[1]?.id ?? "";
+  const [color1, color2] = chooseContrastPair(
+    row1?.team ?? teamBId,
+    row2?.team ?? teamAId,
+    isDark,
+    season,
+  );
 
   const presets = useMemo(() => {
     const list: Array<{ label: string; a1: string; a2: string; sub: string }> = [];
@@ -122,17 +140,27 @@ export function MatchupsView({
         `${formatEffort(records.closestRivalry.gap)} gap`,
       );
     }
-    if (standings.some((s) => s.name === "Srikar") && standings.some((s) => s.name === "Ravi")) {
-      addPreset("Captains", "Srikar", "Ravi", "Srikar vs Ravi");
+    if (
+      teamAId &&
+      teamBId &&
+      standings.some((s) => s.name === teamAId) &&
+      standings.some((s) => s.name === teamBId)
+    ) {
+      addPreset("Captains", teamAId, teamBId, `${teamAId} vs ${teamBId}`);
     }
-    if (standings.some((s) => s.name === "Ravi") && standings.some((s) => s.name === "Ben")) {
-      addPreset("3rd vs 4th", "Ravi", "Ben", "Ravi vs Ben");
+    if (standings.length >= 4) {
+      addPreset(
+        "3rd vs 4th",
+        standings[2].name,
+        standings[3].name,
+        `${standings[2].name} vs ${standings[3].name}`,
+      );
     }
     return list;
-  }, [standings, records, me]);
+  }, [standings, records, me, teamAId, teamBId]);
 
   const dateBounds = useMemo(() => {
-    if (yearActivities.length === 0) return { start: "2026-01-01", end: "2026-12-31" };
+    if (yearActivities.length === 0) return { start: season.start, end: season.end };
     return {
       start: yearActivities.reduce((m, a) => (a.dateStr < m ? a.dateStr : m), yearActivities[0].dateStr),
       end: yearActivities.reduce((m, a) => (a.dateStr > m ? a.dateStr : m), yearActivities[0].dateStr),

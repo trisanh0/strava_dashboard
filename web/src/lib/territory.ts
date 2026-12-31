@@ -1,12 +1,12 @@
 import { cellArea, cellToBoundary, cellToLatLng, cellsToMultiPolygon, latLngToCell } from "h3-js";
-import { COMPETITION_YEAR } from "./constants";
 import { decodePolyline } from "./polyline";
+import type { SeasonConfig } from "./seasons";
 
 export { decodePolyline };
 
 export type TerritoryResolution = 8 | 9 | 10;
 export type TerritoryMode = "turf_visits" | "turf_koth" | "heatmap" | "fog";
-export type TerritoryOwner = "Srikar" | "Ravi" | "Contested" | "Cleared";
+export type TerritoryOwner = string;
 
 export const LOCKED_RESOLUTION: TerritoryResolution = 9;
 
@@ -73,10 +73,8 @@ export interface TerritoryEvent {
 }
 
 export interface TerritoryTotals {
-  srikarHexes: number;
-  srikarKm2: number;
-  raviHexes: number;
-  raviKm2: number;
+  hexesByTeam: Record<string, number>;
+  km2ByTeam: Record<string, number>;
   contestedHexes: number;
   contestedKm2: number;
   totalHexes: number;
@@ -87,8 +85,7 @@ export interface TerritoryHexProperties {
   h3: string;
   owner: TerritoryOwner;
   totalVisits: number;
-  srikarVisits: number;
-  raviVisits: number;
+  visitsSummary: string;
   visitTier: 0 | 1 | 2 | 3;
   areaKm2: number;
   visitorsText: string;
@@ -135,19 +132,17 @@ export interface TerritoryState {
 }
 
 export interface MonthlyTerritoryRound {
-  month: string; // "2026-01" .. "2026-12"
+  month: string; // "YYYY-01" .. "YYYY-12"
   shortLabel: string; // "Jan" .. "Dec"
   activitiesCount: number;
-  srikarHexes: number;
-  raviHexes: number;
+  hexesByTeam: Record<string, number>;
   contestedHexes: number;
-  winner: "Srikar" | "Ravi" | "Tie" | null;
+  winner: string | "Tie" | null;
 }
 
 export interface MonthlyTerritorySummary {
   rounds: MonthlyTerritoryRound[];
-  srikarMonths: number;
-  raviMonths: number;
+  monthsWonByTeam: Record<string, number>;
   tiedMonths: number;
   latestActiveMonth: string | null;
 }
@@ -246,12 +241,17 @@ async function fetchRoutesPayload(url: string): Promise<RawRoutesPayload | null>
   }
 }
 
-export async function loadTerritoryData(forceRefresh = false): Promise<TerritoryDataset | null> {
+export async function loadTerritoryData(
+  year: number,
+  forceRefresh = false,
+  fallbackPath?: string,
+): Promise<TerritoryDataset | null> {
   // Prefer live /api/routes endpoint, falling back to local static routes JSON
-  const apiUrl = `/api/routes?year=${COMPETITION_YEAR}${forceRefresh ? "&refresh=1" : ""}`;
+  const apiUrl = `/api/routes?year=${year}${forceRefresh ? "&refresh=1" : ""}`;
+  const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
   const raw =
     (await fetchRoutesPayload(apiUrl)) ??
-    (await fetchRoutesPayload(`/routes-${COMPETITION_YEAR}.json`));
+    (await fetchRoutesPayload(fallbackUrl));
   if (raw) {
     const rawActs = raw.activities ?? [];
     const activities: TerritoryActivity[] = [];
@@ -299,6 +299,10 @@ export async function loadTerritoryData(forceRefresh = false): Promise<Territory
       dateRange: { start: minDate, end: maxDate },
       activities,
     };
+  }
+
+  if (year !== 2026) {
+    return null;
   }
 
   // Fallback to legacy local H3 sample
@@ -432,15 +436,37 @@ const KNOWN_CLUSTERS: Array<{
   { label: "Sydney", lat: -33.8688, lon: 151.2093, radiusKm: 22, trimPct: 0.04 },
 ];
 
+function resolveUniqueWinner(counts: Record<string, number>, teamIds: string[]): string | "Tie" {
+  let bestTeam: string | null = null;
+  let bestVal = -1;
+  let tie = false;
+
+  for (const tid of teamIds) {
+    const val = counts[tid] ?? 0;
+    if (val > bestVal) {
+      bestVal = val;
+      bestTeam = tid;
+      tie = false;
+    } else if (val === bestVal) {
+      tie = true;
+    }
+  }
+
+  if (tie || bestTeam === null || bestVal <= 0) return "Tie";
+  return bestTeam;
+}
+
 export function computeMonthlyTerritoryRounds(
   dataset: TerritoryDataset,
   ownershipMode: "turf_visits" | "turf_koth",
+  season: SeasonConfig,
   res: TerritoryResolution = LOCKED_RESOLUTION,
 ): MonthlyTerritorySummary {
   const resKey = String(res);
   const year = dataset.dateRange.start
-    ? Number(dataset.dateRange.start.slice(0, 4)) || COMPETITION_YEAR
-    : COMPETITION_YEAR;
+    ? Number(dataset.dateRange.start.slice(0, 4)) || season.year
+    : season.year;
+  const teamIds = season.teams.map((t) => t.id);
 
   const buckets = new Map<string, TerritoryActivity[]>();
   for (const act of dataset.activities) {
@@ -454,8 +480,8 @@ export function computeMonthlyTerritoryRounds(
   }
 
   const rounds: MonthlyTerritoryRound[] = [];
-  let srikarMonths = 0;
-  let raviMonths = 0;
+  const monthsWonByTeam: Record<string, number> = {};
+  for (const tid of teamIds) monthsWonByTeam[tid] = 0;
   let tiedMonths = 0;
   let latestActiveMonth: string | null = null;
 
@@ -463,13 +489,15 @@ export function computeMonthlyTerritoryRounds(
     const ym = `${year}-${String(m).padStart(2, "0")}`;
     const shortLabel = MONTH_SHORT[m - 1];
     const list = buckets.get(ym) ?? [];
+    const emptyHexes: Record<string, number> = {};
+    for (const tid of teamIds) emptyHexes[tid] = 0;
+
     if (list.length === 0) {
       rounds.push({
         month: ym,
         shortLabel,
         activitiesCount: 0,
-        srikarHexes: 0,
-        raviHexes: 0,
+        hexesByTeam: emptyHexes,
         contestedHexes: 0,
         winner: null,
       });
@@ -484,47 +512,41 @@ export function computeMonthlyTerritoryRounds(
         a.id.localeCompare(b.id),
     );
 
-    const cells = new Map<string, { s: number; r: number; lastTeam: string }>();
+    const cells = new Map<string, { counts: Record<string, number>; lastTeam: string }>();
     for (const act of sorted) {
       const h3s = act.h3[resKey] ?? [];
       for (const h3 of h3s) {
         let c = cells.get(h3);
         if (!c) {
-          c = { s: 0, r: 0, lastTeam: "" };
+          c = { counts: {}, lastTeam: "" };
           cells.set(h3, c);
         }
-        if (act.team === "Srikar") c.s += 1;
-        else if (act.team === "Ravi") c.r += 1;
+        c.counts[act.team] = (c.counts[act.team] ?? 0) + 1;
         c.lastTeam = act.team;
       }
     }
 
-    let srikarHexes = 0;
-    let raviHexes = 0;
+    const hexesByTeam: Record<string, number> = { ...emptyHexes };
     let contestedHexes = 0;
     for (const c of cells.values()) {
       if (ownershipMode === "turf_visits") {
-        if (c.s > c.r) srikarHexes += 1;
-        else if (c.r > c.s) raviHexes += 1;
-        else contestedHexes += 1;
-      } else {
-        if (c.lastTeam === "Srikar") srikarHexes += 1;
-        else if (c.lastTeam === "Ravi") raviHexes += 1;
+        const w = resolveUniqueWinner(c.counts, teamIds);
+        if (w === "Tie") contestedHexes += 1;
+        else hexesByTeam[w] = (hexesByTeam[w] ?? 0) + 1;
+      } else if (c.lastTeam && teamIds.includes(c.lastTeam)) {
+        hexesByTeam[c.lastTeam] = (hexesByTeam[c.lastTeam] ?? 0) + 1;
       }
     }
 
-    const winner: "Srikar" | "Ravi" | "Tie" =
-      srikarHexes > raviHexes ? "Srikar" : raviHexes > srikarHexes ? "Ravi" : "Tie";
-    if (winner === "Srikar") srikarMonths += 1;
-    else if (winner === "Ravi") raviMonths += 1;
-    else tiedMonths += 1;
+    const winner = resolveUniqueWinner(hexesByTeam, teamIds);
+    if (winner === "Tie") tiedMonths += 1;
+    else monthsWonByTeam[winner] = (monthsWonByTeam[winner] ?? 0) + 1;
 
     rounds.push({
       month: ym,
       shortLabel,
       activitiesCount: list.length,
-      srikarHexes,
-      raviHexes,
+      hexesByTeam,
       contestedHexes,
       winner,
     });
@@ -532,8 +554,7 @@ export function computeMonthlyTerritoryRounds(
 
   return {
     rounds,
-    srikarMonths,
-    raviMonths,
+    monthsWonByTeam,
     tiedMonths,
     latestActiveMonth,
   };
@@ -592,10 +613,8 @@ interface CellAccumulator {
   areaKm2: number;
   lat: number;
   lon: number;
-  srikarVisits: number;
-  raviVisits: number;
-  srikarEffort: number;
-  raviEffort: number;
+  visitsByTeam: Record<string, number>;
+  effortByTeam: Record<string, number>;
   totalVisits: number;
   firstVisit: { name: string; team: string; dateStr: string; type: string };
   lastVisit: { name: string; team: string; dateStr: string; type: string };
@@ -608,11 +627,13 @@ export function computeTerritoryState(
   dataset: TerritoryDataset,
   mode: TerritoryMode,
   filterAthlete: string | null,
+  season: SeasonConfig,
   res: TerritoryResolution = LOCKED_RESOLUTION,
   filterTeam: string | null = null,
   monthFilter: string | null = null,
 ): TerritoryState {
   const resKey = String(res);
+  const teamIds = season.teams.map((t) => t.id);
   const hasFilter = filterAthlete !== null || filterTeam !== null;
   const matchesFilter = (name: string, team: string) =>
     (filterAthlete === null || name === filterAthlete) &&
@@ -717,10 +738,8 @@ export function computeTerritoryState(
           areaKm2: cellArea(h3, "km2"),
           lat,
           lon,
-          srikarVisits: 0,
-          raviVisits: 0,
-          srikarEffort: 0,
-          raviEffort: 0,
+          visitsByTeam: {},
+          effortByTeam: {},
           totalVisits: 0,
           firstVisit: { name: act.name, team: act.team, dateStr: act.dateStr, type: act.type },
           lastVisit: { name: act.name, team: act.team, dateStr: act.dateStr, type: act.type },
@@ -735,13 +754,8 @@ export function computeTerritoryState(
         flippedHexes += 1;
       }
 
-      if (act.team === "Srikar") {
-        acc.srikarVisits += 1;
-        acc.srikarEffort += act.effort;
-      } else if (act.team === "Ravi") {
-        acc.raviVisits += 1;
-        acc.raviEffort += act.effort;
-      }
+      acc.visitsByTeam[act.team] = (acc.visitsByTeam[act.team] ?? 0) + 1;
+      acc.effortByTeam[act.team] = (acc.effortByTeam[act.team] ?? 0) + act.effort;
       acc.totalVisits += 1;
       acc.lastVisit = { name: act.name, team: act.team, dateStr: act.dateStr, type: act.type };
       acc.athleteSet.add(act.name);
@@ -777,10 +791,12 @@ export function computeTerritoryState(
     });
   }
 
-  let srikarHexes = 0;
-  let srikarKm2 = 0;
-  let raviHexes = 0;
-  let raviKm2 = 0;
+  const hexesByTeam: Record<string, number> = {};
+  const km2ByTeam: Record<string, number> = {};
+  for (const tid of teamIds) {
+    hexesByTeam[tid] = 0;
+    km2ByTeam[tid] = 0;
+  }
   let contestedHexes = 0;
   let contestedKm2 = 0;
   let totalKm2 = 0;
@@ -800,24 +816,20 @@ export function computeTerritoryState(
 
     let owner: TerritoryOwner = "Cleared";
     if (mode === "turf_visits") {
-      if (acc.srikarVisits > acc.raviVisits) owner = "Srikar";
-      else if (acc.raviVisits > acc.srikarVisits) owner = "Ravi";
-      else owner = "Contested";
+      const winner = resolveUniqueWinner(acc.visitsByTeam, teamIds);
+      owner = winner === "Tie" ? "Contested" : winner;
     } else if (mode === "turf_koth") {
-      owner = acc.lastVisit.team === "Srikar" ? "Srikar" : "Ravi";
+      owner = acc.lastVisit.team && teamIds.includes(acc.lastVisit.team) ? acc.lastVisit.team : "Contested";
     } else {
       owner = "Cleared";
     }
 
-    if (owner === "Srikar") {
-      srikarHexes += 1;
-      srikarKm2 += acc.areaKm2;
-    } else if (owner === "Ravi") {
-      raviHexes += 1;
-      raviKm2 += acc.areaKm2;
-    } else if (owner === "Contested") {
+    if (owner === "Contested") {
       contestedHexes += 1;
       contestedKm2 += acc.areaKm2;
+    } else if (owner !== "Cleared") {
+      hexesByTeam[owner] = (hexesByTeam[owner] ?? 0) + 1;
+      km2ByTeam[owner] = (km2ByTeam[owner] ?? 0) + acc.areaKm2;
     }
 
     const visitorsSorted = Array.from(acc.visitorCounts.values()).sort((a, b) => b.count - a.count);
@@ -833,14 +845,17 @@ export function computeTerritoryState(
       (filterAthlete !== null && !acc.athleteSet.has(filterAthlete)) ||
       (filterTeam !== null && !acc.teamSet.has(filterTeam));
 
+    const visitsSummary = `${season.teams
+      .map((t) => `${t.shortLabel} ${acc.visitsByTeam[t.id] ?? 0}`)
+      .join(" · ")} (${acc.totalVisits} total)`;
+
     features.push({
       type: "Feature",
       properties: {
         h3: acc.h3,
         owner,
         totalVisits: acc.totalVisits,
-        srikarVisits: acc.srikarVisits,
-        raviVisits: acc.raviVisits,
+        visitsSummary,
         visitTier,
         areaKm2: Number(acc.areaKm2.toFixed(3)),
         visitorsText: visitorsSorted.length > 4 ? `${visitorsText} +${visitorsSorted.length - 4}` : visitorsText,
@@ -950,10 +965,10 @@ export function computeTerritoryState(
     fogRoutes,
     fogMaskGeoJson,
     totals: {
-      srikarHexes,
-      srikarKm2: Number(srikarKm2.toFixed(2)),
-      raviHexes,
-      raviKm2: Number(raviKm2.toFixed(2)),
+      hexesByTeam,
+      km2ByTeam: Object.fromEntries(
+        Object.entries(km2ByTeam).map(([k, v]) => [k, Number(v.toFixed(2))]),
+      ),
       contestedHexes,
       contestedKm2: Number(contestedKm2.toFixed(2)),
       totalHexes: cellMap.size,

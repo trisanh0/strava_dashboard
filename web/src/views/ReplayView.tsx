@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Link2 } from "lucide-react";
 import type * as echarts from "echarts";
 import { EChart, chartThemeColors } from "../components/EChart";
 import { JourneyMap } from "../components/JourneyMap";
 import { ScaleVisuals } from "../components/ScaleVisuals";
 import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
-import { ATHLETE_PALETTE, AUCKLAND_COORDS, DISTANCE_LANDMARKS, getTeamColor } from "../lib/constants";
+import { ATHLETE_PALETTE, AUCKLAND_COORDS, DISTANCE_LANDMARKS } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import {
   computeMilestoneCrossingDates,
@@ -21,10 +21,11 @@ import {
   formatPersonalShareSummary,
   getDistanceJourneyMilestones,
 } from "../lib/metrics";
+import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
 
 interface ReplayViewProps {
   yearActivities: Activity[];
-  year: number;
+  season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
   subview: "group" | "personal";
@@ -36,7 +37,7 @@ interface ReplayViewProps {
 
 export function ReplayView({
   yearActivities,
-  year,
+  season,
   isDark,
   me = null,
   subview,
@@ -45,12 +46,18 @@ export function ReplayView({
   onSelectAthlete,
   onOpenAthlete,
 }: ReplayViewProps) {
+  const year = season.year;
   const [showFullStandings, setShowFullStandings] = useState(false);
   const [selectedMonthNum, setSelectedMonthNum] = useState<number | null>(null);
   const [focusedStop, setFocusedStop] = useState<{ name: string; lon: number; lat: number } | null>(null);
   const [bumpFilter, setBumpFilter] = useState<string>("All");
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    setBumpFilter("All");
+    setSelectedMonthNum(null);
+  }, [season.year]);
 
   const tc = chartThemeColors(isDark);
   const standings = useMemo(() => computeStandings(yearActivities), [yearActivities]);
@@ -110,8 +117,8 @@ export function ReplayView({
   }, [selectedAthlete, me, standings]);
 
   const wrapped = useMemo(
-    () => (activeAthlete ? computePersonalWrapped(yearActivities, activeAthlete, year) : null),
-    [yearActivities, activeAthlete, year],
+    () => (activeAthlete ? computePersonalWrapped(yearActivities, activeAthlete, season) : null),
+    [yearActivities, activeAthlete, season],
   );
 
   const teamMonthWins = useMemo(() => {
@@ -166,7 +173,7 @@ export function ReplayView({
         stack: "total",
         barMaxWidth: 30,
         itemStyle: {
-          color: getTeamColor(team, isDark),
+          color: getTeamColor(team, isDark, season),
           borderRadius: idx === teamNames.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0],
         },
         label:
@@ -186,7 +193,7 @@ export function ReplayView({
         data: monthlyResults.map((r) => Number((r.totals[team] ?? 0).toFixed(1))),
       })),
     };
-  }, [yearActivities, monthlyResults, tc, isDark]);
+  }, [yearActivities, monthlyResults, tc, isDark, season]);
 
   const sportOption = useMemo<echarts.EChartsOption>(() => {
     const teamNames = Array.from(new Set(yearActivities.map((a) => a.team))).sort();
@@ -232,7 +239,7 @@ export function ReplayView({
         type: "bar",
         barMaxWidth: 11,
         itemStyle: {
-          color: getTeamColor(team, isDark),
+          color: getTeamColor(team, isDark, season),
           borderRadius: [0, 3, 3, 0],
         },
         label: {
@@ -249,7 +256,7 @@ export function ReplayView({
         data: reversed.map((s) => Number((s.totalsByTeam[team]?.pct ?? 0).toFixed(1))),
       })),
     };
-  }, [yearActivities, sportBreakdown, tc, isDark]);
+  }, [yearActivities, sportBreakdown, tc, isDark, season]);
 
   const rankBumpOption = useMemo<echarts.EChartsOption>(() => {
     const n = rankHistory.athletes.length;
@@ -300,8 +307,7 @@ export function ReplayView({
         const color = ATHLETE_PALETTE[idx % ATHLETE_PALETTE.length];
         const isHighlighted =
           bumpFilter === "All" ||
-          (bumpFilter === "Srikar" && a.team === "Srikar") ||
-          (bumpFilter === "Ravi" && a.team === "Ravi") ||
+          (season.teams.some((t) => t.id === bumpFilter) && a.team === bumpFilter) ||
           bumpFilter === a.name;
         const lineOpacity = bumpFilter === "All" ? 0.78 : isHighlighted ? 0.96 : 0.14;
         const itemOpacity = bumpFilter === "All" ? 0.88 : isHighlighted ? 1 : 0.14;
@@ -338,11 +344,11 @@ export function ReplayView({
         };
       }),
     };
-  }, [rankHistory, tc, bumpFilter]);
+  }, [rankHistory, tc, bumpFilter, season.teams]);
 
   const personalMonthlyOption = useMemo<echarts.EChartsOption>(() => {
     if (!wrapped) return {};
-    const teamColor = getTeamColor(wrapped.team, isDark);
+    const teamColor = getTeamColor(wrapped.team, isDark, season);
     const maxEff = Math.max(...wrapped.monthlyEffort.map((m) => m.effort), 1);
     return {
       animation: false,
@@ -391,7 +397,7 @@ export function ReplayView({
         },
       ],
     };
-  }, [wrapped, tc, isDark]);
+  }, [wrapped, tc, isDark, season]);
 
   if (yearActivities.length === 0) {
     return <EmptyState message={`No activities logged for ${year}.`} />;
@@ -472,7 +478,7 @@ export function ReplayView({
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3 md:items-end">
               {podiumOrder.map((idx) => {
                 const row = top3[idx];
-                const teamColor = getTeamColor(row.team, isDark);
+                const teamColor = getTeamColor(row.team, isDark, season);
                 const mobileOrder =
                   row.rank === 1
                     ? "order-1 md:order-none"
@@ -533,7 +539,7 @@ export function ReplayView({
                 {showFullStandings && (
                   <div className="divide-y divide-[var(--border)] border-t border-[var(--border)] px-3 py-2 sm:px-4">
                     {rest.map((row) => {
-                      const color = getTeamColor(row.team, isDark);
+                      const color = getTeamColor(row.team, isDark, season);
                       const pct = row.effort > 0 ? Math.max(2, (row.effort / maxRestEffort) * 100) : 0;
                       return (
                         <button
@@ -686,7 +692,7 @@ export function ReplayView({
               </div>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12">
                 {monthlyResults.map((m) => {
-                  const color = m.winner ? getTeamColor(m.winner, isDark) : "transparent";
+                  const color = m.winner ? getTeamColor(m.winner, isDark, season) : "transparent";
                   const selected = selectedMonthNum === m.monthNum;
                   return (
                     <button
@@ -729,7 +735,7 @@ export function ReplayView({
                           <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
                             <span
                               className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: getTeamColor(t.team, isDark) }}
+                              style={{ backgroundColor: getTeamColor(t.team, isDark, season) }}
                             />
                             Team {t.team}
                           </span>
@@ -809,7 +815,7 @@ export function ReplayView({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {["All", "Srikar", "Ravi"].map((opt) => {
+                  {["All", ...season.teams.map((t) => t.id)].map((opt) => {
                     const active = bumpFilter === opt;
                     return (
                       <button
@@ -822,7 +828,7 @@ export function ReplayView({
                             : "border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                         }`}
                       >
-                        {opt === "All" ? "All" : `Team ${opt}`}
+                        {opt === "All" ? "All" : getTeamLabel(opt, season)}
                       </button>
                     );
                   })}
@@ -867,7 +873,7 @@ export function ReplayView({
           <div className="mx-auto max-w-xl space-y-3">
             <div
               className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6"
-              style={{ borderTop: `4px solid ${getTeamColor(wrapped.team, isDark)}` }}
+              style={{ borderTop: `4px solid ${getTeamColor(wrapped.team, isDark, season)}` }}
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -883,7 +889,7 @@ export function ReplayView({
                 </div>
                 <div
                   className="font-mono-num shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold text-[var(--text)]"
-                  style={{ border: `1.5px solid ${getTeamColor(wrapped.team, isDark)}` }}
+                  style={{ border: `1.5px solid ${getTeamColor(wrapped.team, isDark, season)}` }}
                 >
                   #{wrapped.rank} / {wrapped.totalAthletes}
                 </div>
@@ -966,7 +972,7 @@ export function ReplayView({
                 </div>
                 {(() => {
                   const maxWk = Math.max(...wrapped.weeklyEffort, 1);
-                  const teamColor = getTeamColor(wrapped.team, isDark);
+                  const teamColor = getTeamColor(wrapped.team, isDark, season);
                   const idleColor = isDark ? "#151a23" : "#edf0f5";
                   return (
                     <div

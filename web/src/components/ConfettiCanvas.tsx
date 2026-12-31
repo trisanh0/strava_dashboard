@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 interface ConfettiCanvasProps {
   enabled: boolean;
   isDark: boolean;
+  season: SeasonConfig;
 }
 
 interface Particle {
@@ -24,8 +26,13 @@ interface Particle {
   ambient: boolean;
 }
 
-const DARK_COLORS = ["#f97316", "#3b82f6", "#38bdf8", "#f59e0b", "#34d399", "#f8fafc"];
-const LIGHT_COLORS = ["#ea580c", "#2563eb", "#0284c7", "#d97706", "#059669", "#475569"];
+const DARK_ACCENTS = ["#38bdf8", "#f59e0b", "#34d399", "#f8fafc"];
+const LIGHT_ACCENTS = ["#0284c7", "#d97706", "#059669", "#475569"];
+
+function getSeasonPalette(season: SeasonConfig, isDark: boolean): string[] {
+  const teamColors = season.teams.map((t) => getTeamColor(t.id, isDark, season));
+  return [...teamColors, ...(isDark ? DARK_ACCENTS : LIGHT_ACCENTS)];
+}
 
 const BURST_COUNT = 96;
 const AMBIENT_COUNT = 24;
@@ -102,10 +109,12 @@ function makeAmbientParticle(w: number, h: number, palette: string[], isDark: bo
   };
 }
 
-export function ConfettiCanvas({ enabled, isDark }: ConfettiCanvasProps) {
+export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDarkRef = useRef(isDark);
+  const seasonRef = useRef(season);
   isDarkRef.current = isDark;
+  seasonRef.current = season;
 
   useEffect(() => {
     if (!enabled) return;
@@ -129,7 +138,7 @@ export function ConfettiCanvas({ enabled, isDark }: ConfettiCanvasProps) {
     };
     resize();
 
-    const palette = isDarkRef.current ? DARK_COLORS : LIGHT_COLORS;
+    const palette = getSeasonPalette(seasonRef.current, isDarkRef.current);
     const particles: Particle[] = [];
 
     for (let i = 0; i < BURST_COUNT; i++) {
@@ -156,7 +165,7 @@ export function ConfettiCanvas({ enabled, isDark }: ConfettiCanvasProps) {
 
       // Ease in gentle ambient slow fall once initial burst starts petering out
       if (elapsed > 1.2 && ambientSpawned < AMBIENT_COUNT) {
-        const curPalette = isDarkRef.current ? DARK_COLORS : LIGHT_COLORS;
+        const curPalette = getSeasonPalette(seasonRef.current, isDarkRef.current);
         const targetAmbient = Math.min(AMBIENT_COUNT, Math.floor((elapsed - 1.2) * 7));
         while (ambientSpawned < targetAmbient) {
           particles.push(makeAmbientParticle(width, height, curPalette, isDarkRef.current, true));
@@ -202,7 +211,7 @@ export function ConfettiCanvas({ enabled, isDark }: ConfettiCanvasProps) {
           p.y += p.vy * dt;
 
           if (p.y > height + 20) {
-            const curPalette = isDarkRef.current ? DARK_COLORS : LIGHT_COLORS;
+            const curPalette = getSeasonPalette(seasonRef.current, isDarkRef.current);
             p.x = rand(0, width);
             p.y = rand(-48, -12);
             p.color = pick(curPalette);

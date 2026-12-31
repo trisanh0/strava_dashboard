@@ -1,23 +1,8 @@
 export const TIMEZONE = "Pacific/Auckland";
-export const COMPETITION_YEAR = 2026;
-export const COMPETITION_START = "2026-01-01";
-export const COMPETITION_END = "2026-12-31";
-export const GROUP_DISTANCE_GOAL = 10000;
 export const EVEREST_HEIGHT_M = 8849;
 export const N_SIMULATIONS = 10000;
 
 export const AUCKLAND_COORDS = { lat: -36.8485, lon: 174.7633 } as const;
-
-export const TEAM_COLORS: Record<string, { light: string; dark: string }> = {
-  Ravi: { light: "#2563EB", dark: "#3B82F6" },
-  Srikar: { light: "#EA580C", dark: "#F97316" },
-};
-
-export function getTeamColor(team: string, isDark: boolean): string {
-  const entry = TEAM_COLORS[team];
-  if (!entry) return isDark ? "#94A3B8" : "#64748B";
-  return isDark ? entry.dark : entry.light;
-}
 
 export const ATHLETE_PALETTE: string[] = [
   "#38BDF8",

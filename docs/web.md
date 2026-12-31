@@ -22,8 +22,8 @@ Reference for editing, running, and verifying `web/` and `wrangler.jsonc`.
 ## Visual & Copy Conventions
 
 - **Copy**: Use plain, concrete wording directly from metrics. Keep UI text emoji-free and skip filler subtitles, badges, or editorial framing.
-- **Colors & numerals**: Reserve `TEAM_COLORS` (`Srikar` orange, `Ravi` blue) strictly for team identity; use `ATHLETE_PALETTE` or neutral accents for non-team encodings and show team identity once per card or row. Apply `tabular-nums` to aligned metrics.
+- **Colors & numerals**: Reserve team colors (from `seasons.json` via `web/src/lib/seasons.ts`) strictly for team identity; use `ATHLETE_PALETTE` or neutral accents for non-team encodings and show team identity once per card or row. Apply `tabular-nums` to aligned metrics.
 
-## 2027 Season Rollover
+## Multi-Season Config (`seasons.json`)
 
-`COMPETITION_YEAR`, `COMPETITION_START`, `COMPETITION_END`, and `GROUP_DISTANCE_GOAL` (`web/src/lib/constants.ts`) assume a single 2026 season. Parameterize dates, goals, and rosters by season when 2027 teams are drafted.
+Season dates, goals, team definitions (IDs, labels, colors, 4-step matrix/map ramps, rosters), multipliers, time-based rates, and pace/cap rules live in repo-root `seasons.json` and are loaded through `web/src/lib/seasons.ts`. The header season switcher appears automatically once `seasons.json` defines 2+ seasons. Adding a new season (e.g. 2027) is a single JSON entry — no view or chart edits required.
