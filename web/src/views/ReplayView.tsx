@@ -56,7 +56,7 @@ export function ReplayView({
   onOpenAthlete,
 }: ReplayViewProps) {
   const year = season.year;
-  const [showFullStandings, setShowFullStandings] = useState(false);
+  const [showFullStandings, setShowFullStandings] = useState(true);
   const [selectedMonthNum, setSelectedMonthNum] = useState<number | null>(null);
   const [focusedStop, setFocusedStop] = useState<{ name: string; lon: number; lat: number } | null>(null);
   const [bumpFilter, setBumpFilter] = useState<string>("All");
