@@ -81,8 +81,9 @@ export function AppShell({
                   strokeLinecap="round"
                 />
               </svg>
-              <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
-                Sleep Comp
+              <span className="flex flex-col text-[11.5px] font-semibold leading-[1.1] tracking-tight text-[var(--text)] sm:flex-row sm:items-center sm:gap-1 sm:text-sm sm:leading-normal">
+                <span>Sleep Comp</span>
+                <span>Fitness Comp</span>
               </span>
             </button>
             {availableYears.length > 1 ? (
@@ -116,7 +117,7 @@ export function AppShell({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors xl:px-3.5 ${
+                  className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors xl:px-3.5 ${
                     active
                       ? "bg-[var(--surface-subtle)] text-[var(--text)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text)]"

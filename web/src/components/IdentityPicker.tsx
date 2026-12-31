@@ -91,7 +91,7 @@ export function IdentityPicker({
                 />
               </svg>
               <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
-                Sleep Comp
+                Sleep Comp Fitness Comp
               </span>
               <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
                 {season.year}

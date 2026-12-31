@@ -1,6 +1,6 @@
-# Sleep Comp Strava Dashboard
+# Sleep Comp Fitness Comp
 
-Multi-season fitness competition tracker and dashboard for Sleep Comp.
+Multi-season Strava fitness competition tracker and dashboard for Sleep Comp.
 
 ## Architecture
 

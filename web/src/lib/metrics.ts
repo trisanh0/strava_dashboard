@@ -577,7 +577,7 @@ export function formatPersonalShareSummary(w: PersonalWrapped): string {
   const dWord = w.activeDays === 1 ? "active day" : "active days";
   const wWord = w.activeWeeks === 1 ? "week" : "weeks";
   const lines = [
-    `${w.year} Sleep Comp — ${w.name} (#${w.rank} of ${w.totalAthletes}, Team ${w.team})`,
+    `${w.year} Sleep Comp Fitness Comp — ${w.name} (#${w.rank} of ${w.totalAthletes}, Team ${w.team})`,
     `Effort: ${w.effort.toFixed(1)} (${w.teamSharePct.toFixed(1)}% of team)`,
     `Distance: ${w.distanceKm.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`,
     `Time: ${formatDuration(w.timeMin)}`,

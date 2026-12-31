@@ -118,7 +118,7 @@ export function App() {
   const todayStr = useMemo(() => getNzToday(), []);
 
   useEffect(() => {
-    document.title = `Sleep Comp ${season.year}`;
+    document.title = `Sleep Comp Fitness Comp ${season.year}`;
   }, [season.year]);
 
   useEffect(() => {
