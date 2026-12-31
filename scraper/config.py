@@ -49,6 +49,7 @@ DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
 ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "")
 SHEET_WEBHOOK_URL = os.getenv("SHEET_WEBHOOK_URL", "")
 WEBHOOK_SECRET_KEY = os.getenv("WEBHOOK_SECRET_KEY") or "sleep-comp-secret-key"
+DASHBOARD_URL = os.getenv("DASHBOARD_URL") or "https://strava-dashboard.trisanhuynh.workers.dev"
 ROUTES_INGEST_URL = os.getenv("ROUTES_INGEST_URL", "").strip()
 ROUTES_INGEST_TOKEN = os.getenv("ROUTES_INGEST_TOKEN", "").strip()
 SHEET_CSV_URL = (
@@ -138,6 +139,43 @@ def get_team(first_name: str, year: Optional[int] = None) -> str:
         if any(m.lower() == name.lower() for m in members):
             return str(team["id"])
     return "Other"
+
+
+def _get_team_entry(team_id: str, year: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    season = get_season_config(year)
+    for team in season.get("teams") or []:
+        if str(team.get("id")) == str(team_id):
+            return team
+    return None
+
+
+def get_team_label(team_id: str, year: Optional[int] = None) -> str:
+    """Returns display label for a team from seasons.json (e.g. 'Team Ravi')."""
+    entry = _get_team_entry(team_id, year=year)
+    if entry and entry.get("label"):
+        return str(entry["label"])
+    return f"Team {team_id}" if team_id else "Other"
+
+
+def get_team_color_hex(team_id: str, year: Optional[int] = None, theme: str = "dark") -> str:
+    """Returns hex color string for a team from seasons.json."""
+    entry = _get_team_entry(team_id, year=year)
+    color = (entry or {}).get("color") or {}
+    val = color.get(theme) or color.get("dark") or color.get("light")
+    if isinstance(val, str) and val.strip().startswith("#"):
+        return val.strip()
+    return "#64748B"
+
+
+def get_team_color_int(team_id: str, year: Optional[int] = None) -> int:
+    """Returns 24-bit integer color for Discord embeds from seasons.json."""
+    hex_str = get_team_color_hex(team_id, year=year, theme="dark").lstrip("#")
+    try:
+        if len(hex_str) == 6:
+            return int(hex_str, 16)
+    except ValueError:
+        pass
+    return DISCORD_COLOR
 
 
 def _find_pace_rule(

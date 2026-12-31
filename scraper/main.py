@@ -330,13 +330,6 @@ def run_scrape_cycle(
                 activities_to_notify = [act for act in new_activities if act["unique_id"] in added_ids]
             else:
                 activities_to_notify = new_activities[:added_count]
-            logger.info(f"Sending Discord notifications for {len(activities_to_notify)} appended activities...")
-            sent, failed = discord_notifier.send_activity_notifications(activities_to_notify)
-            result["discord_sent"] = sent
-            result["discord_failed"] = failed
-            if failed > 0:
-                logger.warning(f"{failed} Discord notification(s) failed to send (rows were already appended to Sheet).")
-
             if ROUTES_INGEST_URL and ROUTES_INGEST_TOKEN:
                 try:
                     logger.info(f"Syncing GPS routes for {len(activities_to_notify)} appended activities...")
@@ -349,6 +342,11 @@ def run_scrape_cycle(
                     result["routes_synced"] = route_res["uploaded"]
                     result["routes_skipped"] = route_res["skipped"]
                     result["routes_failed"] = len(route_res["errors"])
+                    routes_by_id = route_res.get("routes_by_id") or {}
+                    for act in activities_to_notify:
+                        aid = str(act.get("activity_id") or "").strip()
+                        if aid and aid in routes_by_id:
+                            act["route_poly"] = routes_by_id[aid]
                     if route_res["errors"]:
                         logger.warning(
                             f"Route sync had {len(route_res['errors'])} error(s) "
@@ -359,6 +357,13 @@ def run_scrape_cycle(
                     logger.warning(
                         f"Route sync failed unexpectedly (non-blocking; Sheet/Discord sync succeeded): {exc}"
                     )
+
+            logger.info(f"Sending Discord notifications for {len(activities_to_notify)} appended activities...")
+            sent, failed = discord_notifier.send_activity_notifications(activities_to_notify)
+            result["discord_sent"] = sent
+            result["discord_failed"] = failed
+            if failed > 0:
+                logger.warning(f"{failed} Discord notification(s) failed to send (rows were already appended to Sheet).")
         else:
             logger.info("0 activities added to Google Sheet. Skipping Discord notifications.")
         logger.info(f"Scrape cycle complete. Added {added_count} items to Google Sheet.")

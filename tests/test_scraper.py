@@ -10,7 +10,9 @@ import requests
 
 from scraper import config as scraper_config
 from scraper import main as scraper_main
-from scraper.discord_notifier import send_failure_alert
+from scraper.discord_notifier import DiscordNotifier, send_failure_alert
+from scraper.route_map import render_route_map_png
+from scraper.routes_etl import encode_polyline
 from scraper.sheet_sync import SheetSync, SheetSyncError
 from scraper.strava import (
     StravaAuthError,
@@ -401,6 +403,135 @@ class TestMainOrchestration(unittest.TestCase):
         with patch("scraper.discord_notifier.requests.post") as mock_post:
             self.assertFalse(send_failure_alert("", "title", "details"))
             mock_post.assert_not_called()
+
+
+class TestDiscordEmbedsAndRouteMap(unittest.TestCase):
+    def _sample_poly(self) -> str:
+        return encode_polyline([
+            (-36.9359, 174.9165),
+            (-36.9351, 174.9178),
+            (-36.9343, 174.9192),
+        ])
+
+    def test_render_route_map_png_with_tiles_and_offline_fallback(self):
+        from PIL import Image
+
+        tile_buf = io.BytesIO()
+        Image.new("RGB", (256, 256), (30, 35, 45)).save(tile_buf, format="PNG")
+        tile_resp = MagicMock(status_code=200, content=tile_buf.getvalue())
+
+        with patch("scraper.route_map.requests.get", return_value=tile_resp):
+            png_bytes = render_route_map_png(self._sample_poly(), "#3B82F6", width=640, height=260)
+        self.assertIsNotNone(png_bytes)
+        img = Image.open(io.BytesIO(png_bytes))
+        self.assertEqual(img.size, (640, 260))
+
+        # Offline fallback renders subtle grid cleanly
+        with patch("scraper.route_map.requests.get", side_effect=requests.ConnectionError("offline")):
+            fallback_png = render_route_map_png(self._sample_poly(), "#3B82F6", width=640, height=260)
+        self.assertIsNotNone(fallback_png)
+        img_fb = Image.open(io.BytesIO(fallback_png))
+        self.assertEqual(img_fb.size, (640, 260))
+
+        # Too few points returns None
+        self.assertIsNone(render_route_map_png("", "#3B82F6"))
+
+    def test_discord_embed_layout_and_sport_formatting(self):
+        notifier = DiscordNotifier(webhook_url="https://discord.com/api/webhooks/fake/tok")
+
+        run_act = {
+            "first_name": "Tommy",
+            "team": "Ravi",
+            "activity_type": "Run",
+            "title": "I believe in ravi part 2",
+            "activity_id": "21529532589",
+            "date": "12/31/2026",
+            "date_ymd": "2026-12-31",
+            "start_ts": 1798686401,
+            "distance_km": 5.0,
+            "effective_distance_km": 5.0,
+            "duration_min": 42.2,
+            "pace": 8.43,
+            "elevation": 0.0,
+        }
+        run_embed = notifier._build_activity_embed(run_act)
+        self.assertEqual(run_embed["color"], int("3B82F6", 16))
+        self.assertEqual(run_embed["title"], "I believe in ravi part 2")
+        self.assertEqual(run_embed["url"], "https://www.strava.com/activities/21529532589")
+        self.assertEqual(run_embed["author"]["name"], "Team Ravi · Run")
+        self.assertIn("/#replay/Tommy", run_embed["author"]["url"])
+        self.assertNotIn("footer", run_embed)
+        self.assertEqual(run_embed["timestamp"], "2026-12-31T03:06:41+00:00")
+        field_map = {f["name"]: f["value"] for f in run_embed["fields"]}
+        self.assertEqual(field_map["Distance"], "5.00 km")
+        self.assertEqual(field_map["Effort"], "5.00")
+        self.assertEqual(field_map["Duration"], "42:12")
+        self.assertEqual(field_map["Pace"], "8:26/km")
+        self.assertNotIn("Elevation", field_map)
+        self.assertNotIn("Team", field_map)
+
+        # Ride uses km/h Speed and keeps non-zero elevation
+        ride_act = {
+            **run_act,
+            "activity_type": "Ride",
+            "distance_km": 30.0,
+            "effective_distance_km": 9.0,
+            "duration_min": 60.0,
+            "pace": 2.0,
+            "elevation": 320.0,
+        }
+        ride_fields = {f["name"]: f["value"] for f in notifier._build_activity_embed(ride_act)["fields"]}
+        self.assertEqual(ride_fields["Speed"], "30.0 km/h")
+        self.assertEqual(ride_fields["Elevation"], "320 m")
+        self.assertEqual(ride_fields["Effort"], "9.00")
+
+        # Swim uses /100m Pace
+        swim_act = {
+            **run_act,
+            "activity_type": "Swim",
+            "distance_km": 1.0,
+            "effective_distance_km": 4.0,
+            "duration_min": 20.0,
+            "pace": 20.0,
+            "elevation": 0.0,
+        }
+        swim_fields = {f["name"]: f["value"] for f in notifier._build_activity_embed(swim_act)["fields"]}
+        self.assertEqual(swim_fields["Pace"], "2:00/100m")
+        self.assertEqual(swim_fields["Effort"], "4.00")
+
+    def test_discord_sends_multipart_when_route_poly_present(self):
+        notifier = DiscordNotifier(webhook_url="https://discord.com/api/webhooks/fake/tok")
+        base_act = {
+            "first_name": "Tommy",
+            "team": "Ravi",
+            "activity_type": "Run",
+            "title": "Test Run",
+            "activity_id": "123",
+            "date": "12/31/2026",
+            "date_ymd": "2026-12-31",
+            "start_ts": 1798686401,
+            "distance_km": 5.0,
+            "effective_distance_km": 5.0,
+            "duration_min": 42.2,
+            "pace": 8.43,
+            "elevation": 0.0,
+        }
+
+        with (
+            patch("scraper.discord_notifier.render_route_map_png", return_value=b"\x89PNGfake"),
+            patch("scraper.discord_notifier.requests.post", return_value=_make_response(204)) as mock_post,
+        ):
+            ok = notifier._send_single_notification({**base_act, "route_poly": self._sample_poly()})
+        self.assertTrue(ok)
+        self.assertIn("payload_json", mock_post.call_args.kwargs["data"])
+        self.assertIn("files[0]", mock_post.call_args.kwargs["files"])
+        self.assertIn("attachment://route.png", mock_post.call_args.kwargs["data"]["payload_json"])
+
+        with patch("scraper.discord_notifier.requests.post", return_value=_make_response(204)) as mock_post:
+            ok = notifier._send_single_notification(base_act)
+        self.assertTrue(ok)
+        self.assertIn("json", mock_post.call_args.kwargs)
+        self.assertNotIn("files", mock_post.call_args.kwargs)
 
 
 if __name__ == "__main__":

@@ -1,20 +1,39 @@
+import json
 import logging
 import random
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 import requests
 
 from scraper.config import (
-    DISCORD_COLOR,
+    DASHBOARD_URL,
     DISCORD_IDS,
     DISCORD_PHRASES,
     DISCORD_WEBHOOK_URL,
     format_duration,
-    get_multiplier,
+    get_team_color_hex,
+    get_team_color_int,
+    get_team_label,
 )
+from scraper.route_map import render_route_map_png
 
 logger = logging.getLogger(__name__)
+
+_RIDE_TYPES = {"Ride", "VirtualRide", "EBikeRide"}
+
+
+def _extract_activity_year(act: Dict[str, Any]) -> Optional[int]:
+    ymd = str(act.get("date_ymd") or "")
+    if len(ymd) >= 4 and ymd[:4].isdigit():
+        return int(ymd[:4])
+    raw_date = str(act.get("date") or "")
+    if "/" in raw_date:
+        tail = raw_date.rsplit("/", 1)[-1].strip()
+        if len(tail) == 4 and tail.isdigit():
+            return int(tail)
+    return None
 
 
 class DiscordNotifier:
@@ -54,30 +73,71 @@ class DiscordNotifier:
 
         return sent, failed
 
+    def _build_activity_embed(self, act: Dict[str, Any]) -> Dict[str, Any]:
+        first_name = act["first_name"]
+        activity_type = act["activity_type"]
+        dist = float(act.get("distance_km") or 0.0)
+        eff_dist = float(act.get("effective_distance_km") or 0.0)
+        duration = float(act.get("duration_min") or 0.0)
+        pace = float(act.get("pace") or 0.0)
+        elevation = float(act.get("elevation") or 0.0)
+        team = str(act.get("team") or "Other")
+        activity_id = str(act.get("activity_id") or "").strip()
+        title = str(act.get("title") or activity_type).strip()[:256] or activity_type
+        start_ts = int(act.get("start_ts") or 0)
+
+        activity_year = _extract_activity_year(act)
+        color_int = get_team_color_int(team, year=activity_year)
+        team_label = get_team_label(team, year=activity_year)
+
+        fields: List[Dict[str, Any]] = []
+        if dist > 0:
+            fields.append({"name": "Distance", "value": f"{dist:.2f} km", "inline": True})
+
+        fields.append({"name": "Effort", "value": f"{eff_dist:.2f}", "inline": True})
+
+        if duration > 0:
+            fields.append({"name": "Duration", "value": format_duration(duration), "inline": True})
+
+        if dist > 0 and duration > 0:
+            if activity_type in _RIDE_TYPES:
+                speed_kmh = dist / (duration / 60.0)
+                fields.append({"name": "Speed", "value": f"{speed_kmh:.1f} km/h", "inline": True})
+            elif activity_type == "Swim":
+                pace_100m = duration / (dist * 10.0)
+                fields.append({"name": "Pace", "value": f"{format_duration(pace_100m)}/100m", "inline": True})
+            else:
+                fields.append({"name": "Pace", "value": f"{format_duration(pace)}/km", "inline": True})
+
+        if elevation > 0:
+            fields.append({"name": "Elevation", "value": f"{elevation:.0f} m", "inline": True})
+
+        if start_ts > 0:
+            iso_timestamp = datetime.fromtimestamp(start_ts, tz=timezone.utc).isoformat()
+        else:
+            iso_timestamp = datetime.now(timezone.utc).isoformat()
+
+        embed: Dict[str, Any] = {
+            "color": color_int,
+            "author": {
+                "name": f"{team_label} · {activity_type}",
+                "url": f"{DASHBOARD_URL.rstrip('/')}/#replay/{quote(first_name)}",
+            },
+            "title": title,
+            "fields": fields,
+            "timestamp": iso_timestamp,
+        }
+        if activity_id.isdigit():
+            embed["url"] = f"https://www.strava.com/activities/{activity_id}"
+
+        return embed
+
     def _send_single_notification(self, act: Dict[str, Any]) -> bool:
         first_name = act["first_name"]
         activity_type = act["activity_type"]
-        dist = act["distance_km"]
-        eff_dist = act["effective_distance_km"]
-        duration = act["duration_min"]
-        pace = act["pace"]
-        elevation = act["elevation"]
-        team = act["team"]
-        activity_year = None
-        ymd = str(act.get("date_ymd") or "")
-        if len(ymd) >= 4 and ymd[:4].isdigit():
-            activity_year = int(ymd[:4])
-        else:
-            raw_date = str(act.get("date") or "")
-            if "/" in raw_date:
-                tail = raw_date.rsplit("/", 1)[-1].strip()
-                if len(tail) == 4 and tail.isdigit():
-                    activity_year = int(tail)
-        base_mult = get_multiplier(activity_type, first_name, pace, year=activity_year)
-        if dist > 0 and eff_dist < round(dist * base_mult, 2):
-            multiplier = eff_dist / dist
-        else:
-            multiplier = base_mult
+        team = str(act.get("team") or "Other")
+        activity_year = _extract_activity_year(act)
+        color_hex = get_team_color_hex(team, year=activity_year, theme="dark")
 
         discord_id = DISCORD_IDS.get(first_name, "")
         mention = f"<@{discord_id}>" if discord_id else first_name
@@ -85,32 +145,31 @@ class DiscordNotifier:
         phrase_template = random.choice(DISCORD_PHRASES)
         message_content = phrase_template.replace("{name}", mention).replace("{type}", activity_type)
 
-        # Discord requires valid ISO-8601 format for embed timestamp
-        iso_timestamp = datetime.now(timezone.utc).isoformat()
-
-        embed = {
-            "color": DISCORD_COLOR,
-            "fields": [
-                {"name": "Distance", "value": f"{dist:.2f} km", "inline": True},
-                {"name": "Multiplier", "value": f"{multiplier:.2f}x", "inline": True},
-                {"name": "Effort", "value": f"{eff_dist:.2f}", "inline": True},
-                {"name": "Duration", "value": f"{duration:.2f} min", "inline": True},
-                {"name": "Pace", "value": f"{format_duration(pace)}/km", "inline": True},
-                {"name": "Elevation", "value": f"{elevation:.0f} m", "inline": True},
-                {"name": "Team", "value": team, "inline": True},
-            ],
-            "timestamp": iso_timestamp
-        }
+        embed = self._build_activity_embed(act)
+        route_poly = str(act.get("route_poly") or "").strip()
+        map_png: Optional[bytes] = None
+        if route_poly:
+            map_png = render_route_map_png(route_poly, color_hex)
+            if map_png:
+                embed["image"] = {"url": "attachment://route.png"}
 
         payload = {
             "content": message_content,
-            "embeds": [embed]
+            "embeds": [embed],
         }
 
         max_retries = 3
         for attempt in range(max_retries + 1):
             try:
-                res = requests.post(self.webhook_url, json=payload, timeout=10)
+                if map_png:
+                    res = requests.post(
+                        self.webhook_url,
+                        data={"payload_json": json.dumps(payload)},
+                        files={"files[0]": ("route.png", map_png, "image/png")},
+                        timeout=15,
+                    )
+                else:
+                    res = requests.post(self.webhook_url, json=payload, timeout=10)
                 if 200 <= res.status_code < 300:
                     logger.info(f"Discord notification sent for {first_name} ({activity_type})")
                     return True

@@ -182,6 +182,7 @@ def sync_new_activity_routes(
             "skipped": skipped,
             "uploaded": 0,
             "errors": [],
+            "routes_by_id": {},
         }
 
     upload_res = upload_routes(fetched_routes, ingest_url=ingest_url, token=token)
@@ -191,4 +192,5 @@ def sync_new_activity_routes(
         "skipped": skipped,
         "uploaded": upload_res["uploaded"],
         "errors": upload_res["errors"],
+        "routes_by_id": {str(r["id"]): str(r["poly"]) for r in fetched_routes},
     }
