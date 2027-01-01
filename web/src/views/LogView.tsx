@@ -10,27 +10,23 @@ import {
   matchActivityFromIndex,
 } from "../lib/polyline";
 import { useLightRoutes } from "../lib/useLightRoutes";
-import { type SeasonConfig, getSeason, getTeamColor, isTeamSeason } from "../lib/seasons";
+import { type SeasonConfig, getTeamColor, isTeamSeason } from "../lib/seasons";
 
 interface LogViewProps {
-  activities: Activity[];
+  yearActivities: Activity[];
   season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
   refreshNonce?: number;
-  onOpenAthlete: (athlete: string, year?: number) => void;
-  onSelectActivity?: (
-    activity: Activity,
-    route: LightRouteActivity | null,
-    activitySeason?: SeasonConfig,
-  ) => void;
+  onOpenAthlete: (athlete: string) => void;
+  onSelectActivity?: (activity: Activity, route: LightRouteActivity | null) => void;
 }
 
 type SortKey = "dateStr" | "distanceKm" | "timeMin" | "pace" | "elevationM" | "effort";
 const PAGE_SIZE = 25;
 
 export function LogView({
-  activities,
+  yearActivities,
   season,
   isDark,
   me = null,
@@ -39,103 +35,62 @@ export function LogView({
   onSelectActivity,
 }: LogViewProps) {
   const [query, setQuery] = useState("");
-  const [yearFilter, setYearFilter] = useState<string>("All");
   const [scopeFilter, setScopeFilter] = useState<string>("All");
   const [sportFilter, setSportFilter] = useState("All");
   const [monthFilter, setMonthFilter] = useState("All");
   const [sortKey, setSortKey] = useState<SortKey>("dateStr");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
-  const { routes: lightRoutes, routeIndex } = useLightRoutes(season, refreshNonce, true, true);
-
-  const yearOptions = useMemo(
-    () => Array.from(new Set(activities.map((a) => a.year))).sort((a, b) => b - a),
-    [activities],
-  );
-
-  const yearScoped = useMemo(
-    () =>
-      yearFilter === "All"
-        ? activities
-        : activities.filter((a) => String(a.year) === yearFilter),
-    [activities, yearFilter],
-  );
-
-  const activeFilterSeason = useMemo(
-    () => (yearFilter === "All" ? null : getSeason(Number(yearFilter))),
-    [yearFilter],
-  );
-  const showTeamScope = Boolean(activeFilterSeason && isTeamSeason(activeFilterSeason));
-
-  useEffect(() => {
-    if (yearFilter !== "All" && !yearOptions.some((y) => String(y) === yearFilter)) {
-      setYearFilter("All");
-      setPage(0);
-    }
-  }, [yearFilter, yearOptions]);
+  const hasTeams = isTeamSeason(season);
+  const { routes: lightRoutes, routeIndex } = useLightRoutes(season, refreshNonce);
 
   useEffect(() => {
     if (!me && scopeFilter === "Me") {
       setScopeFilter("All");
       setPage(0);
-    } else if (!showTeamScope && scopeFilter !== "All" && scopeFilter !== "Me") {
+    } else if (!hasTeams && scopeFilter !== "All" && scopeFilter !== "Me") {
       setScopeFilter("All");
       setPage(0);
     } else if (
-      showTeamScope &&
-      activeFilterSeason &&
+      hasTeams &&
       scopeFilter !== "All" &&
       scopeFilter !== "Me" &&
-      !activeFilterSeason.teams.some((t) => t.id === scopeFilter)
+      !season.teams.some((t) => t.id === scopeFilter)
     ) {
       setScopeFilter("All");
       setPage(0);
     }
-  }, [me, showTeamScope, activeFilterSeason, scopeFilter]);
+  }, [me, hasTeams, scopeFilter, season.teams]);
 
   const matchedById = useMemo(() => {
     const m = new Map<string, LightRouteActivity>();
     if (!lightRoutes) return m;
-    for (const act of activities) {
+    for (const act of yearActivities) {
       const found = matchActivityFromIndex(act, routeIndex);
       if (found) m.set(act.id, found);
     }
     return m;
-  }, [activities, lightRoutes, routeIndex]);
+  }, [yearActivities, lightRoutes, routeIndex]);
 
   const sportOptions = useMemo(
-    () => Array.from(new Set(yearScoped.map((a) => a.type))).sort(),
-    [yearScoped],
+    () => Array.from(new Set(yearActivities.map((a) => a.type))).sort(),
+    [yearActivities],
   );
   const monthOptions = useMemo(
-    () => Array.from(new Set(yearScoped.map((a) => a.month))).sort((a, b) => b.localeCompare(a)),
-    [yearScoped],
+    () => Array.from(new Set(yearActivities.map((a) => a.monthNum))).sort((a, b) => b - a),
+    [yearActivities],
   );
-
-  useEffect(() => {
-    if (sportFilter !== "All" && !sportOptions.includes(sportFilter)) {
-      setSportFilter("All");
-      setPage(0);
-    }
-  }, [sportFilter, sportOptions]);
-
-  useEffect(() => {
-    if (monthFilter !== "All" && !monthOptions.includes(monthFilter)) {
-      setMonthFilter("All");
-      setPage(0);
-    }
-  }, [monthFilter, monthOptions]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return yearScoped.filter((a) => {
+    return yearActivities.filter((a) => {
       if (scopeFilter === "Me") {
         if (!me || a.name !== me) return false;
       } else if (scopeFilter !== "All" && a.team !== scopeFilter) {
         return false;
       }
       if (sportFilter !== "All" && a.type !== sportFilter) return false;
-      if (monthFilter !== "All" && a.month !== monthFilter) return false;
+      if (monthFilter !== "All" && String(a.monthNum) !== monthFilter) return false;
       if (q) {
         const title = matchedById.get(a.id)?.title ?? "";
         if (
@@ -150,7 +105,7 @@ export function LogView({
       }
       return true;
     });
-  }, [yearScoped, query, scopeFilter, me, sportFilter, monthFilter, matchedById]);
+  }, [yearActivities, query, scopeFilter, me, sportFilter, monthFilter, matchedById]);
 
   const totals = useMemo(() => {
     let effort = 0;
@@ -188,9 +143,7 @@ export function LogView({
   const scopeOptions = [
     { value: "All", label: "All" },
     ...(me ? [{ value: "Me", label: "Me" }] : []),
-    ...(showTeamScope && activeFilterSeason
-      ? activeFilterSeason.teams.map((t) => ({ value: t.id, label: t.shortLabel }))
-      : []),
+    ...(hasTeams ? season.teams.map((t) => ({ value: t.id, label: t.shortLabel })) : []),
   ];
 
   const SortIcon = ({ col }: { col: SortKey }) =>
@@ -243,21 +196,6 @@ export function LogView({
           />
         )}
 
-        {yearOptions.length > 1 && (
-          <Select
-            ariaLabel="Filter by year"
-            value={yearFilter}
-            onChange={(val) => {
-              setYearFilter(val);
-              setPage(0);
-            }}
-            options={[
-              { value: "All", label: "All Years" },
-              ...yearOptions.map((y) => ({ value: String(y), label: String(y) })),
-            ]}
-          />
-        )}
-
         <Select
           ariaLabel="Filter by sport"
           value={sportFilter}
@@ -280,13 +218,10 @@ export function LogView({
           }}
           options={[
             { value: "All", label: "All Months" },
-            ...monthOptions.map((ym) => {
-              const [y, m] = ym.split("-");
-              return {
-                value: ym,
-                label: `${MONTH_SHORT[Number(m) - 1]} ${y}`,
-              };
-            }),
+            ...monthOptions.map((m) => ({
+              value: String(m),
+              label: `${MONTH_SHORT[m - 1]} ${season.year}`,
+            })),
           ]}
         />
       </div>
@@ -301,16 +236,13 @@ export function LogView({
           <div className="divide-y divide-[var(--border)] sm:hidden">
             {pageRows.map((a) => {
               const route = matchedById.get(a.id) ?? null;
-              const rowSeason = getSeason(a.year);
-              const c = getTeamColor(a.team, isDark, rowSeason);
+              const c = getTeamColor(a.team, isDark, season);
               return (
                 <button
                   key={a.id}
                   type="button"
                   onClick={() =>
-                    onSelectActivity
-                      ? onSelectActivity(a, route, rowSeason)
-                      : onOpenAthlete(a.name, a.year)
+                    onSelectActivity ? onSelectActivity(a, route) : onOpenAthlete(a.name)
                   }
                   className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
@@ -384,15 +316,12 @@ export function LogView({
               <tbody className="divide-y divide-[var(--border)]">
                 {pageRows.map((a) => {
                   const route = matchedById.get(a.id) ?? null;
-                  const rowSeason = getSeason(a.year);
-                  const color = getTeamColor(a.team, isDark, rowSeason);
+                  const color = getTeamColor(a.team, isDark, season);
                   return (
                     <tr
                       key={a.id}
                       onClick={() =>
-                        onSelectActivity
-                          ? onSelectActivity(a, route, rowSeason)
-                          : onOpenAthlete(a.name, a.year)
+                        onSelectActivity ? onSelectActivity(a, route) : onOpenAthlete(a.name)
                       }
                       className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
                     >
@@ -404,7 +333,7 @@ export function LogView({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenAthlete(a.name, a.year);
+                            onOpenAthlete(a.name);
                           }}
                           className="inline-flex items-center gap-2 font-semibold text-[var(--text)] hover:underline"
                         >
