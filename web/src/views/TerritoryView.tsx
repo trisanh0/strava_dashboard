@@ -113,6 +113,7 @@ export function TerritoryView({
   const [error, setError] = useState<string | null>(null);
   const [locNoticeDismissed, setLocNoticeDismissed] = useState(false);
   const [selectedLoopId, setSelectedLoopId] = useState<string | null>(null);
+  const [viewportBbox, setViewportBbox] = useState<[number, number, number, number] | null>(null);
 
   const { coords: userCoords, status: locStatus, error: locError, locate: locateUser } =
     useUserLocation();
@@ -155,6 +156,7 @@ export function TerritoryView({
     hasHighlight: false,
   });
   const initialFitDoneRef = useRef(false);
+  const preserveViewportRef = useRef(false);
   const pendingFlyToUserRef = useRef(false);
   const pendingMapTargetRef = useRef<{ center: [number, number]; zoom: number } | null>(
     initialMapTarget,
@@ -796,7 +798,21 @@ export function TerritoryView({
         },
       };
       map.addLayer(fogCustomLayer, "satellite-labels");
-      map.on("moveend", () => map.triggerRepaint());
+      const syncViewportBbox = () => {
+        if (preserveViewportRef.current) return;
+        const b = map.getBounds();
+        setViewportBbox([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+      };
+      map.on("movestart", (e) => {
+        if (e.originalEvent) {
+          preserveViewportRef.current = false;
+        }
+      });
+      map.on("moveend", () => {
+        map.triggerRepaint();
+        syncViewportBbox();
+      });
+      syncViewportBbox();
 
       map.addSource("territory-hexes", {
         type: "geojson",
@@ -1216,6 +1232,7 @@ export function TerritoryView({
 
   const handleLocateClick = useCallback(() => {
     setLocNoticeDismissed(false);
+    preserveViewportRef.current = false;
     if (locStatus === "granted" && userCoords) {
       const map = mapRef.current;
       if (!map) return;
@@ -1398,7 +1415,16 @@ export function TerritoryView({
     return computeRouteLoops(filtered, allActivities);
   }, [dataset, effectiveMode, filterAthlete, filterTeam, allActivities]);
 
-  const commonRoutes = useMemo<RouteLoop[]>(() => allLoops.slice(0, 12), [allLoops]);
+  const commonRoutes = useMemo<RouteLoop[]>(() => {
+    if (allLoops.length === 0) return [];
+    if (!viewportBbox) return allLoops.slice(0, 12);
+    const [w, s, e, n] = viewportBbox;
+    const inView = allLoops.filter((lp) => {
+      const [[minLon, minLat], [maxLon, maxLat]] = lp.bounds;
+      return maxLon >= w && minLon <= e && maxLat >= s && minLat <= n;
+    });
+    return (inView.length > 0 ? inView : allLoops).slice(0, 12);
+  }, [allLoops, viewportBbox]);
 
   const selectedLoop = useMemo(
     () => (selectedLoopId ? allLoops.find((l) => l.id === selectedLoopId) ?? null : null),
@@ -1415,9 +1441,11 @@ export function TerritoryView({
       if (selectedLoopId === loop.id) {
         setSelectedLoopId(null);
         localHighlightIdRef.current = null;
+        preserveViewportRef.current = false;
         onClearHighlightRoute?.();
         return;
       }
+      preserveViewportRef.current = true;
       setSelectedLoopId(loop.id);
       const rep = loop.representative;
       if (rep.poly && onSelectHighlightRoute) {
@@ -1443,6 +1471,7 @@ export function TerritoryView({
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
     if (!map || !bounds) return;
+    preserveViewportRef.current = false;
     map.fitBounds(bounds, {
       padding: { top: 48, bottom: 44, left: 44, right: 44 },
       maxZoom: 12.8,
@@ -1453,6 +1482,7 @@ export function TerritoryView({
   const flyToPoint = (centroid: [number, number], zoom = 12.2) => {
     const map = mapRef.current;
     if (!map) return;
+    preserveViewportRef.current = false;
     map.flyTo({
       center: centroid,
       zoom,
@@ -2052,7 +2082,7 @@ export function TerritoryView({
           )}
         </div>
 
-        {/* Popular Routes chip strip (Heatmap only, stable order so chips don't jump on navigation) */}
+        {/* Local Routes chip strip (Heatmap only; freezes when clicking between routes so chips don't shuffle) */}
         {effectiveMode === "heatmap" && commonRoutes.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--bg)]/50 px-4 py-2 no-scrollbar sm:px-6">
             <span className="shrink-0 pr-1 text-[11px] font-semibold text-[var(--text-subtle)]">
@@ -2118,6 +2148,7 @@ export function TerritoryView({
                 onClick={() => {
                   setSelectedLoopId(null);
                   localHighlightIdRef.current = null;
+                  preserveViewportRef.current = false;
                   onClearHighlightRoute?.();
                 }}
                 aria-label="Close route details"
@@ -2138,6 +2169,7 @@ export function TerritoryView({
                     onClick={() => {
                       const rt = row.bestEntry.route;
                       if (rt.poly && onSelectHighlightRoute) {
+                        preserveViewportRef.current = true;
                         localHighlightIdRef.current = rt.id;
                         onSelectHighlightRoute({
                           id: rt.id,
@@ -2399,6 +2431,7 @@ export function TerritoryView({
                     }
                     const act = activitiesById.get(ev.id);
                     if (act?.poly && onSelectHighlightRoute) {
+                      preserveViewportRef.current = false;
                       setSelectedLoopId(null);
                       localHighlightIdRef.current = act.id;
                       onSelectHighlightRoute({
