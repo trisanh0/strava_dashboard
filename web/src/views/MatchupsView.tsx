@@ -18,7 +18,7 @@ import {
   formatMonthShort,
   splitDivergingSeries,
 } from "../lib/metrics";
-import { type SeasonConfig, getTeamColor } from "../lib/seasons";
+import { type SeasonConfig, getTeamColor, isTeamSeason } from "../lib/seasons";
 
 interface MatchupsViewProps {
   yearActivities: Activity[];
@@ -41,13 +41,10 @@ function chooseContrastPair(
     return [getTeamColor(team1, isDark, season), getTeamColor(team2, isDark, season)];
   }
   const base = getTeamColor(team1, isDark, season);
-  const alt =
-    season.teams[1]?.id === team1
-      ? "#f43f5e"
-      : isDark
-        ? "#38bdf8"
-        : "#0284c7";
-  return [base, alt];
+  const rose = isDark ? "#f43f5e" : "#e11d48";
+  const violet = isDark ? "#a78bfa" : "#7c3aed";
+  const alt = !isTeamSeason(season) || season.teams[1]?.id === team1 ? rose : violet;
+  return [base, alt.toLowerCase() === base.toLowerCase() ? rose : alt];
 }
 
 export function MatchupsView({
@@ -436,7 +433,7 @@ export function MatchupsView({
     { label: "Effort", v1: formatEffort(row1.effort), v2: formatEffort(row2.effort), win1: row1.effort > row2.effort, win2: row2.effort > row1.effort },
     { label: "Distance", v1: `${formatEffort(row1.distanceKm)} km`, v2: `${formatEffort(row2.distanceKm)} km`, win1: row1.distanceKm > row2.distanceKm, win2: row2.distanceKm > row1.distanceKm },
     { label: "Moving Time", v1: formatDuration(row1.timeMin), v2: formatDuration(row2.timeMin), win1: row1.timeMin > row2.timeMin, win2: row2.timeMin > row1.timeMin },
-    { label: "Elevation", v1: `${Math.round(row1.elevationM).toLocaleString("en-US")} m`, v2: `${Math.round(row2.elevationM).toLocaleString("en-US")} m`, win1: row1.elevationM > row2.elevationM, win2: row2.elevationM > row1.elevationM },
+    { label: "Elevation", v1: `+${Math.round(row1.elevationM).toLocaleString("en-US")} m`, v2: `+${Math.round(row2.elevationM).toLocaleString("en-US")} m`, win1: row1.elevationM > row2.elevationM, win2: row2.elevationM > row1.elevationM },
     { label: "Sessions", v1: String(row1.sessions), v2: String(row2.sessions), win1: row1.sessions > row2.sessions, win2: row2.sessions > row1.sessions },
     {
       label: "Avg Effort / Session",
@@ -491,7 +488,7 @@ export function MatchupsView({
             <Select
               ariaLabel="Select athlete 1"
               value={a1}
-              onChange={(val) => onChangeAthletes(val, a2)}
+              onChange={(val) => onChangeAthletes(val, val === a2 ? a1 : a2)}
               dotColor={color1}
               className="w-full"
               options={standings.map((s) => ({
@@ -541,7 +538,7 @@ export function MatchupsView({
             <Select
               ariaLabel="Select athlete 2"
               value={a2}
-              onChange={(val) => onChangeAthletes(a1, val)}
+              onChange={(val) => onChangeAthletes(val === a1 ? a2 : a1, val)}
               dotColor={color2}
               className="w-full"
               options={standings.map((s) => ({

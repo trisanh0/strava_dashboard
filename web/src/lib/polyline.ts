@@ -69,9 +69,11 @@ export function decodePolyline(encoded: string): [number, number][] {
   return coords;
 }
 
+let cacheEpoch = 0;
 const cachedByYear = new Map<number, Promise<LightRouteActivity[] | null>>();
 
 export function invalidateLightRoutesCache(year?: number): void {
+  cacheEpoch += 1;
   if (year === undefined) {
     cachedByYear.clear();
   } else {
@@ -108,32 +110,38 @@ export function loadLightRoutes(
   const existing = cachedByYear.get(year);
   if (existing) return existing;
 
+  const bypassEdge = forceRefresh || cacheEpoch > 0;
   const promise = (async () => {
-    const apiUrl = `/api/routes?year=${year}${forceRefresh ? "&refresh=1" : ""}`;
-    const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
-    const payload =
-      (await fetchRoutesJson(apiUrl)) ??
-      (await fetchRoutesJson(fallbackUrl));
-    if (!payload?.activities) return null;
+    try {
+      const apiUrl = `/api/routes?year=${year}${bypassEdge ? "&refresh=1" : ""}`;
+      const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
+      const payload =
+        (await fetchRoutesJson(apiUrl)) ??
+        (await fetchRoutesJson(fallbackUrl));
+      if (!payload?.activities) return null;
 
-    const out: LightRouteActivity[] = [];
-    for (const a of payload.activities) {
-      if (!a || !a.poly || !a.name || !a.dateStr) continue;
-      out.push({
-        id: String(a.id ?? ""),
-        name: String(a.name),
-        team: String(a.team ?? ""),
-        type: String(a.type ?? "Workout"),
-        title: String(a.title ?? ""),
-        dateStr: String(a.dateStr),
-        startTs: Number(a.startTs) || 0,
-        distanceKm: Number(a.distanceKm) || 0,
-        effort: Number(a.effort) || 0,
-        bbox: a.bbox,
-        poly: a.poly,
-      });
+      const out: LightRouteActivity[] = [];
+      for (const a of payload.activities) {
+        if (!a || !a.poly || !a.name || !a.dateStr) continue;
+        out.push({
+          id: String(a.id ?? ""),
+          name: String(a.name),
+          team: String(a.team ?? ""),
+          type: String(a.type ?? "Workout"),
+          title: String(a.title ?? ""),
+          dateStr: String(a.dateStr),
+          startTs: Number(a.startTs) || 0,
+          distanceKm: Number(a.distanceKm) || 0,
+          effort: Number(a.effort) || 0,
+          bbox: a.bbox,
+          poly: a.poly,
+        });
+      }
+      return out;
+    } catch {
+      cachedByYear.delete(year);
+      return null;
     }
-    return out;
   })();
 
   cachedByYear.set(year, promise);

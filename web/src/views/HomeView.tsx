@@ -194,7 +194,7 @@ export function HomeView({
 
   useEffect(() => {
     let active = true;
-    loadLightRoutes(season.year, refreshNonce > 0, season.routesFallback).then((routes) => {
+    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
       if (active) setLightRoutes(routes);
     });
     return () => {

@@ -173,7 +173,7 @@ export function TerritoryView({
     let active = true;
     setLoading(true);
     const fallbackPath = routeScope === "all" ? "/routes-2026.json" : season.routesFallback;
-    loadTerritoryData(routeScope, refreshNonce > 0, fallbackPath)
+    loadTerritoryData(routeScope, refreshNonce, fallbackPath)
       .then((data) => {
         if (!active) return;
         setDataset(data);

@@ -15,7 +15,7 @@ import {
   loadLightRoutes,
   matchActivityToRoute,
 } from "../lib/polyline";
-import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
+import { type SeasonConfig, getTeamColor, getTeamLabel, isTeamSeason } from "../lib/seasons";
 
 interface AthleteDrawerProps {
   athlete: string | null;
@@ -183,7 +183,9 @@ export function AthleteDrawer({
                 </span>
                 <span className="text-[var(--border-strong)]">·</span>
                 <span className="truncate">
-                  {getTeamLabel(dossier.standing.team, season)} · {dossier.teamSharePct.toFixed(1)}%
+                  {isTeamSeason(season)
+                    ? `${getTeamLabel(dossier.standing.team, season)} · ${dossier.teamSharePct.toFixed(1)}%`
+                    : `${dossier.teamSharePct.toFixed(1)}% of group`}
                 </span>
               </div>
               <h2 className="mt-0.5 truncate text-2xl font-bold tracking-tight text-[var(--text)]">

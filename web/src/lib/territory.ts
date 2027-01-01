@@ -242,96 +242,129 @@ async function fetchRoutesPayload(url: string): Promise<RawRoutesPayload | null>
   }
 }
 
-export async function loadTerritoryData(
+let territoryCacheEpoch = 0;
+const territoryCache = new Map<string, Promise<TerritoryDataset | null>>();
+
+export function loadTerritoryData(
   year: number | "all",
-  forceRefresh = false,
+  refreshEpochOrForce: boolean | number = false,
   fallbackPath?: string,
 ): Promise<TerritoryDataset | null> {
-  // Prefer live /api/routes endpoint, falling back to local static routes JSON
-  const apiUrl = `/api/routes?year=${year}${forceRefresh ? "&refresh=1" : ""}`;
-  const fallbackUrl = fallbackPath ?? (year === "all" ? "/routes-2026.json" : `/routes-${year}.json`);
-  const raw =
-    (await fetchRoutesPayload(apiUrl)) ??
-    (await fetchRoutesPayload(fallbackUrl));
-  if (raw) {
-    const rawActs = raw.activities ?? [];
-    const activities: TerritoryActivity[] = [];
-    let minDate = "";
-    let maxDate = "";
-    let totalDistanceKm = 0;
-
-    for (const a of rawActs) {
-      if (!a.poly) continue;
-      const coords = decodePolyline(a.poly);
-      if (coords.length < 2) continue;
-      const cells = polylineToH3Cells(coords, LOCKED_RESOLUTION);
-      if (cells.length === 0) continue;
-
-      if (!minDate || a.dateStr < minDate) minDate = a.dateStr;
-      if (!maxDate || a.dateStr > maxDate) maxDate = a.dateStr;
-      totalDistanceKm += Number(a.distanceKm) || 0;
-
-      activities.push({
-        id: String(a.id),
-        name: a.name,
-        team: a.team,
-        type: a.type,
-        title: a.title ?? "",
-        dateStr: a.dateStr,
-        startTs: a.startTs,
-        distanceKm: Number(a.distanceKm) || 0,
-        effort: Number(a.effort) || 0,
-        poly: a.poly,
-        bbox: a.bbox,
-        coords,
-        h3: { [String(LOCKED_RESOLUTION)]: cells },
-      });
+  const cacheKey = `${year}|${fallbackPath ?? ""}`;
+  let forceEdge = false;
+  if (typeof refreshEpochOrForce === "number") {
+    if (refreshEpochOrForce > territoryCacheEpoch) {
+      territoryCache.clear();
+      territoryCacheEpoch = refreshEpochOrForce;
     }
-
-    return {
-      sourceKind: "routes",
-      generatedAt: raw.generatedAt ?? new Date().toISOString(),
-      epsilonM: raw.epsilonM,
-      fetchedActivities: activities.length,
-      gpsActivities: activities.length,
-      totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
-      skippedNoMap: 0,
-      skippedErrors: 0,
-      dateRange: { start: minDate, end: maxDate },
-      activities,
-    };
+    forceEdge = territoryCacheEpoch > 0;
+  } else if (refreshEpochOrForce === true) {
+    territoryCache.delete(cacheKey);
+    forceEdge = true;
   }
 
-  if (year !== 2026) {
-    return null;
-  }
+  const existing = territoryCache.get(cacheKey);
+  if (existing) return existing;
 
-  // Fallback to legacy local H3 sample
-  const sampleRes = await fetch("/territory-sample.json", { cache: "no-store" });
-  if (sampleRes.status === 404) {
-    return null;
-  }
-  if (!sampleRes.ok) {
-    throw new Error(`Failed to load territory data (HTTP ${sampleRes.status}).`);
-  }
-  const sampleCt = sampleRes.headers.get("content-type") ?? "";
-  if (!sampleCt.toLowerCase().includes("json")) {
-    return null;
-  }
-  const sample = (await sampleRes.json()) as RawSamplePayload;
-  const totalDistanceKm = sample.activities.reduce((sum, a) => sum + (Number(a.distanceKm) || 0), 0);
+  const promise = (async (): Promise<TerritoryDataset | null> => {
+    try {
+      // Prefer live /api/routes endpoint, falling back to local static routes JSON
+      const apiUrl = `/api/routes?year=${year}${forceEdge ? "&refresh=1" : ""}`;
+      const fallbackUrl =
+        fallbackPath ?? (year === "all" ? "/routes-2026.json" : `/routes-${year}.json`);
+      const raw =
+        (await fetchRoutesPayload(apiUrl)) ??
+        (await fetchRoutesPayload(fallbackUrl));
+      if (raw) {
+        const rawActs = raw.activities ?? [];
+        const activities: TerritoryActivity[] = [];
+        let minDate = "";
+        let maxDate = "";
+        let totalDistanceKm = 0;
 
-  return {
-    sourceKind: "sample",
-    generatedAt: sample.generatedAt,
-    fetchedActivities: sample.fetchedActivities,
-    gpsActivities: sample.gpsActivities,
-    totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
-    skippedNoMap: sample.skippedNoMap,
-    skippedErrors: sample.skippedErrors,
-    dateRange: sample.dateRange,
-    activities: sample.activities,
-  };
+        for (const a of rawActs) {
+          if (!a.poly) continue;
+          const coords = decodePolyline(a.poly);
+          if (coords.length < 2) continue;
+          const cells = polylineToH3Cells(coords, LOCKED_RESOLUTION);
+          if (cells.length === 0) continue;
+
+          if (!minDate || a.dateStr < minDate) minDate = a.dateStr;
+          if (!maxDate || a.dateStr > maxDate) maxDate = a.dateStr;
+          totalDistanceKm += Number(a.distanceKm) || 0;
+
+          activities.push({
+            id: String(a.id),
+            name: a.name,
+            team: a.team,
+            type: a.type,
+            title: a.title ?? "",
+            dateStr: a.dateStr,
+            startTs: a.startTs,
+            distanceKm: Number(a.distanceKm) || 0,
+            effort: Number(a.effort) || 0,
+            poly: a.poly,
+            bbox: a.bbox,
+            coords,
+            h3: { [String(LOCKED_RESOLUTION)]: cells },
+          });
+        }
+
+        return {
+          sourceKind: "routes",
+          generatedAt: raw.generatedAt ?? new Date().toISOString(),
+          epsilonM: raw.epsilonM,
+          fetchedActivities: activities.length,
+          gpsActivities: activities.length,
+          totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
+          skippedNoMap: 0,
+          skippedErrors: 0,
+          dateRange: { start: minDate, end: maxDate },
+          activities,
+        };
+      }
+
+      if (year !== 2026) {
+        return null;
+      }
+
+      // Fallback to legacy local H3 sample
+      const sampleRes = await fetch("/territory-sample.json", { cache: "no-store" });
+      if (sampleRes.status === 404) {
+        return null;
+      }
+      if (!sampleRes.ok) {
+        throw new Error(`Failed to load territory data (HTTP ${sampleRes.status}).`);
+      }
+      const sampleCt = sampleRes.headers.get("content-type") ?? "";
+      if (!sampleCt.toLowerCase().includes("json")) {
+        return null;
+      }
+      const sample = (await sampleRes.json()) as RawSamplePayload;
+      const totalDistanceKm = sample.activities.reduce(
+        (sum, a) => sum + (Number(a.distanceKm) || 0),
+        0,
+      );
+
+      return {
+        sourceKind: "sample",
+        generatedAt: sample.generatedAt,
+        fetchedActivities: sample.fetchedActivities,
+        gpsActivities: sample.gpsActivities,
+        totalDistanceKm: Number(totalDistanceKm.toFixed(1)),
+        skippedNoMap: sample.skippedNoMap,
+        skippedErrors: sample.skippedErrors,
+        dateRange: sample.dateRange,
+        activities: sample.activities,
+      };
+    } catch (err) {
+      territoryCache.delete(cacheKey);
+      throw err;
+    }
+  })();
+
+  territoryCache.set(cacheKey, promise);
+  return promise;
 }
 
 export const loadTerritorySample = loadTerritoryData;

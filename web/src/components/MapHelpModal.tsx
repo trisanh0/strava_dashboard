@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import type { SeasonConfig } from "../lib/seasons";
+import { type SeasonConfig, isTeamSeason } from "../lib/seasons";
 
 interface MapHelpModalProps {
   open: boolean;
@@ -10,6 +10,7 @@ interface MapHelpModalProps {
 }
 
 export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
+  const hasTeams = isTeamSeason(season);
   const teamALabel = season.teams[0]?.label ?? "Team A";
   const teamBLabel = season.teams[1]?.label ?? "Team B";
   useEffect(() => {
@@ -55,44 +56,48 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
         </div>
 
         <div className="mt-4 space-y-5 text-sm leading-relaxed text-[var(--text-muted)]">
-          <section className="space-y-2">
-            <h3 className="text-xs font-bold text-[var(--text)]">
-              Territory
-            </h3>
-            <p>
-              Each GPS route marks small hexes on the map. Every calendar month is one round.
-              The team with more hexes at the end of the month wins 1 monthly point.
-            </p>
-            <div className="space-y-2 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
-              <div>
-                <p className="font-semibold text-[var(--text)]">Most visits (default)</p>
-                <p className="mt-0.5">
-                  The team with more visits in a hex holds it. Ties are contested and count for
-                  neither team.
-                </p>
-                <p className="mt-1 text-[var(--text-subtle)]">
-                  Example: {teamALabel} passes through a hex 3 times in May and {teamBLabel} passes
-                  through twice. {teamALabel} holds it. If {teamBLabel} makes a third visit, the hex
-                  becomes contested.
-                </p>
+          {hasTeams && (
+            <section className="space-y-2">
+              <h3 className="text-xs font-bold text-[var(--text)]">
+                Territory
+              </h3>
+              <p>
+                Each GPS route marks small hexes on the map. Every calendar month is one round.
+                The team with more hexes at the end of the month wins 1 monthly point.
+              </p>
+              <div className="space-y-2 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
+                <div>
+                  <p className="font-semibold text-[var(--text)]">Most visits (default)</p>
+                  <p className="mt-0.5">
+                    The team with more visits in a hex holds it. Ties are contested and count for
+                    neither team.
+                  </p>
+                  <p className="mt-1 text-[var(--text-subtle)]">
+                    Example: {teamALabel} passes through a hex 3 times in May and {teamBLabel} passes
+                    through twice. {teamALabel} holds it. If {teamBLabel} makes a third visit, the hex
+                    becomes contested.
+                  </p>
+                </div>
+                <div className="border-t border-[var(--border)] pt-2">
+                  <p className="font-semibold text-[var(--text)]">Last visit</p>
+                  <p className="mt-0.5">
+                    The most recent visit gives the hex to that team.
+                  </p>
+                  <p className="mt-1 text-[var(--text-subtle)]">
+                    Example: {teamALabel} visits a hex 4 times early in the month. Someone on{" "}
+                    {teamBLabel} rides through it on the 28th. {teamBLabel} holds it.
+                  </p>
+                </div>
               </div>
-              <div className="border-t border-[var(--border)] pt-2">
-                <p className="font-semibold text-[var(--text)]">Last visit</p>
-                <p className="mt-0.5">
-                  The most recent visit gives the hex to that team.
-                </p>
-                <p className="mt-1 text-[var(--text-subtle)]">
-                  Example: {teamALabel} visits a hex 4 times early in the month. Someone on{" "}
-                  {teamBLabel} rides through it on the 28th. {teamBLabel} holds it.
-                </p>
-              </div>
-            </div>
-            <p className="text-xs text-[var(--text-subtle)]">
-              Darker shading shows more visits in that hex, from 1 up to 5 or more.
-            </p>
-          </section>
+              <p className="text-xs text-[var(--text-subtle)]">
+                Darker shading shows more visits in that hex, from 1 up to 5 or more.
+              </p>
+            </section>
+          )}
 
-          <section className="space-y-1.5 border-t border-[var(--border)] pt-4">
+          <section
+            className={`space-y-1.5 ${hasTeams ? "border-t border-[var(--border)] pt-4" : ""}`}
+          >
             <h3 className="text-xs font-bold text-[var(--text)]">
               Heatmap
             </h3>

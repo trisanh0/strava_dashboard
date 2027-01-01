@@ -10,7 +10,7 @@ import {
   loadLightRoutes,
   matchActivityToRoute,
 } from "../lib/polyline";
-import { type SeasonConfig, getTeamColor } from "../lib/seasons";
+import { type SeasonConfig, getTeamColor, isTeamSeason } from "../lib/seasons";
 
 interface LogViewProps {
   yearActivities: Activity[];
@@ -43,9 +43,11 @@ export function LogView({
   const [page, setPage] = useState(0);
   const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
 
+  const hasTeams = isTeamSeason(season);
+
   useEffect(() => {
     let active = true;
-    loadLightRoutes(season.year, refreshNonce > 0, season.routesFallback).then((routes) => {
+    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
       if (active) setLightRoutes(routes);
     });
     return () => {
@@ -57,7 +59,11 @@ export function LogView({
     if (!me && scopeFilter === "Me") {
       setScopeFilter("All");
       setPage(0);
+    } else if (!hasTeams && scopeFilter !== "All" && scopeFilter !== "Me") {
+      setScopeFilter("All");
+      setPage(0);
     } else if (
+      hasTeams &&
       scopeFilter !== "All" &&
       scopeFilter !== "Me" &&
       !season.teams.some((t) => t.id === scopeFilter)
@@ -65,7 +71,7 @@ export function LogView({
       setScopeFilter("All");
       setPage(0);
     }
-  }, [me, scopeFilter, season.teams]);
+  }, [me, hasTeams, scopeFilter, season.teams]);
 
   const routeBuckets = useMemo(() => {
     const map = new Map<string, LightRouteActivity[]>();
@@ -162,6 +168,12 @@ export function LogView({
     setPage(0);
   };
 
+  const scopeOptions = [
+    { value: "All", label: "All" },
+    ...(me ? [{ value: "Me", label: "Me" }] : []),
+    ...(hasTeams ? season.teams.map((t) => ({ value: t.id, label: t.shortLabel })) : []),
+  ];
+
   const SortIcon = ({ col }: { col: SortKey }) =>
     sortKey === col ? (
       sortDir === "desc" ? (
@@ -201,18 +213,16 @@ export function LogView({
           />
         </div>
 
-        <SegmentedControl
-          value={scopeFilter}
-          onChange={(t) => {
-            setScopeFilter(t);
-            setPage(0);
-          }}
-          options={[
-            { value: "All", label: "All" },
-            ...(me ? [{ value: "Me", label: "Me" }] : []),
-            ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
-          ]}
-        />
+        {scopeOptions.length > 1 && (
+          <SegmentedControl
+            value={scopeFilter}
+            onChange={(t) => {
+              setScopeFilter(t);
+              setPage(0);
+            }}
+            options={scopeOptions}
+          />
+        )}
 
         <Select
           ariaLabel="Filter by sport"

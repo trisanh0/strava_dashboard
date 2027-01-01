@@ -116,7 +116,11 @@ export function App() {
   });
 
   const [confettiEnabled, setConfettiEnabled] = useState(() => {
-    return window.localStorage.getItem("sleepcomp-confetti") !== "off";
+    try {
+      return window.localStorage.getItem("sleepcomp-confetti") !== "off";
+    } catch {
+      return true;
+    }
   });
 
   const [route, setRoute] = useState<RouteState>(() => {
@@ -144,6 +148,8 @@ export function App() {
   const handleSelectDevYear = useCallback((year: number) => {
     if (!import.meta.env.DEV) return;
     setHighlightRoute(null);
+    setSelectedActivityModal(null);
+    setDrawerAthlete(null);
     setDevYearOverride(year);
     const params = new URLSearchParams(window.location.search);
     params.set("year", String(year));
@@ -211,7 +217,11 @@ export function App() {
   const handleToggleConfetti = () => {
     setConfettiEnabled((prev) => {
       const next = !prev;
-      window.localStorage.setItem("sleepcomp-confetti", next ? "on" : "off");
+      try {
+        window.localStorage.setItem("sleepcomp-confetti", next ? "on" : "off");
+      } catch {
+        // Ignore storage errors
+      }
       return next;
     });
   };

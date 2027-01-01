@@ -59,9 +59,13 @@ export function IdentityPicker({
       role="dialog"
       aria-modal="true"
       aria-label={mode === "splash" ? "Choose your profile" : "Switch profile"}
+      onClick={mode === "switcher" ? onClose : undefined}
     >
       <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-4 py-6 sm:px-6">
-        <div className="animate-modal-pop relative rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7">
+        <div
+          className="animate-modal-pop relative rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7"
+          onClick={(e) => e.stopPropagation()}
+        >
           {mode === "switcher" && onClose && (
             <button
               type="button"
