@@ -123,9 +123,9 @@ function makeAmbientParticle(w: number, h: number, palette: string[], isDark: bo
   const isRibbon = Math.random() < 0.2;
   return {
     x: rand(0, w),
-    y: startAbove ? rand(-160, -12) : rand(-h * 0.6, h),
-    vx: rand(-10, 10),
-    vy: rand(26, 52),
+    y: startAbove ? rand(-160, -12) : rand(-h * 0.45, h * 0.45),
+    vx: rand(-12, 12),
+    vy: rand(38, 72),
     w: isRibbon ? rand(9, 14) : rand(5, 8.5),
     h: isRibbon ? rand(2.2, 3.6) : rand(3, 5),
     rotation: rand(0, Math.PI * 2),
@@ -190,8 +190,11 @@ export function ConfettiCanvas({
       particles.push(makeBurstParticle(width, height, palette, origin));
     }
 
-    let ambientSpawned = 0;
-    let elapsed = 0;
+    // Start ambient confetti immediately so there is no gap after the initial burst
+    for (let i = 0; i < AMBIENT_COUNT; i++) {
+      particles.push(makeAmbientParticle(width, height, palette, isDarkRef.current, i % 2 === 0));
+    }
+
     let lastTs = performance.now();
     let rafId = 0;
 
@@ -204,21 +207,6 @@ export function ConfettiCanvas({
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
-      elapsed += dt;
-
-      // Ease in gentle ambient slow fall once initial burst starts petering out
-      if (elapsed > 1.0 && ambientSpawned < AMBIENT_COUNT) {
-        const curPalette = getSeasonPalette(
-          seasonRef.current,
-          isDarkRef.current,
-          winningTeamRef.current,
-        );
-        const targetAmbient = Math.min(AMBIENT_COUNT, Math.floor((elapsed - 1.0) * 14));
-        while (ambientSpawned < targetAmbient) {
-          particles.push(makeAmbientParticle(width, height, curPalette, isDarkRef.current, true));
-          ambientSpawned++;
-        }
-      }
 
       ctx.clearRect(0, 0, width, height);
 
