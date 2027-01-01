@@ -25,8 +25,26 @@ const INITIAL_SNAPSHOT: UserLocationSnapshot = {
 
 let snapshot: UserLocationSnapshot = INITIAL_SNAPSHOT;
 let requestInFlight = false;
+let requestIsSilent = false;
 let permissionProbeStarted = false;
 const listeners = new Set<() => void>();
+
+function isIosDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+function deniedMessage(): string {
+  if (typeof window !== "undefined" && !window.isSecureContext) {
+    return "Location requires HTTPS.";
+  }
+  return isIosDevice()
+    ? "Location blocked. Check iOS Settings > Location Services."
+    : "Location permission denied.";
+}
 
 function emit(next: Partial<UserLocationSnapshot>) {
   snapshot = { ...snapshot, ...next };
@@ -47,8 +65,17 @@ function requestPosition(silent = false) {
     }
     return;
   }
-  if (requestInFlight) return;
+  if (requestInFlight) {
+    // If a silent background probe is running and the user explicitly clicks Locate,
+    // surface the prompting state so their tap is never swallowed silently.
+    if (!silent && requestIsSilent) {
+      requestIsSilent = false;
+      emit({ status: "prompting", error: null });
+    }
+    return;
+  }
   requestInFlight = true;
+  requestIsSilent = silent;
   if (!silent) {
     emit({ status: "prompting", error: null });
   }
@@ -57,6 +84,7 @@ function requestPosition(silent = false) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         requestInFlight = false;
+        requestIsSilent = false;
         emit({
           coords: [pos.coords.longitude, pos.coords.latitude],
           accuracyM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
@@ -65,15 +93,17 @@ function requestPosition(silent = false) {
         });
       },
       (err) => {
+        const wasSilent = requestIsSilent;
         requestInFlight = false;
+        requestIsSilent = false;
         if (err.code === 1) {
           emit({
             coords: null,
             accuracyM: null,
             status: "denied",
-            error: silent ? null : "Location permission denied.",
+            error: wasSilent ? null : deniedMessage(),
           });
-        } else if (silent) {
+        } else if (wasSilent) {
           // Silent background check timed out or had no fix: stay idle without alarming the user
           emit({ status: "idle", error: null });
         } else if (err.code === 3) {
@@ -95,10 +125,12 @@ function requestPosition(silent = false) {
       },
     );
   } catch {
+    const wasSilent = requestIsSilent;
     requestInFlight = false;
+    requestIsSilent = false;
     emit({
-      status: silent ? "idle" : "unavailable",
-      error: silent ? null : "Location is unavailable in this browser.",
+      status: wasSilent ? "idle" : "unavailable",
+      error: wasSilent ? null : "Location is unavailable in this browser.",
     });
   }
 }
