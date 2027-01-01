@@ -70,9 +70,9 @@ export function decodePolyline(encoded: string): [number, number][] {
 }
 
 let cacheEpoch = 0;
-const cachedByYear = new Map<number, Promise<LightRouteActivity[] | null>>();
+const cachedByYear = new Map<number | "all", Promise<LightRouteActivity[] | null>>();
 
-export function invalidateLightRoutesCache(year?: number): void {
+export function invalidateLightRoutesCache(year?: number | "all"): void {
   cacheEpoch += 1;
   if (year === undefined) {
     cachedByYear.clear();
@@ -100,7 +100,7 @@ async function fetchRoutesJson(url: string): Promise<RawRoutesPayload | null> {
  * Silently resolves to null when neither is available.
  */
 export function loadLightRoutes(
-  year: number,
+  year: number | "all",
   forceRefresh = false,
   fallbackPath?: string,
 ): Promise<LightRouteActivity[] | null> {
@@ -114,7 +114,8 @@ export function loadLightRoutes(
   const promise = (async () => {
     try {
       const apiUrl = `/api/routes?year=${year}${bypassEdge ? "&refresh=1" : ""}`;
-      const fallbackUrl = fallbackPath ?? `/routes-${year}.json`;
+      const fallbackUrl =
+        fallbackPath ?? (year === "all" ? "/routes-2026.json" : `/routes-${year}.json`);
       const payload =
         (await fetchRoutesJson(apiUrl)) ??
         (await fetchRoutesJson(fallbackUrl));
