@@ -495,6 +495,7 @@ const CITY_LABELS: Array<{ label: string; lat: number; lon: number; maxKm?: numb
   { label: "Ljubljana", lat: 46.05, lon: 14.51 },
   { label: "Seoul", lat: 37.57, lon: 126.98 },
   { label: "Tokyo", lat: 35.68, lon: 139.77 },
+  { label: "Shangfancun", lat: 27.13, lon: 118.67 },
   { label: "Phoenix", lat: 33.45, lon: -112.07, maxKm: 45 },
 ];
 
