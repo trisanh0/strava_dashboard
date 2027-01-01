@@ -3,6 +3,7 @@ import { ArrowRight, CreditCard, MapPin, User } from "lucide-react";
 import type { TabId } from "../components/AppShell";
 import { AthleteAvatar } from "../components/AthleteAvatar";
 import { HeroLeadSparkline } from "../components/HeroLeadSparkline";
+import { NearbyHeatmapCard } from "../components/NearbyHeatmapCard";
 import { RouteMiniMap } from "../components/RouteMiniMap";
 import { EmptyState } from "../components/ui";
 import { type Activity, getIsoWeekday } from "../lib/data";
@@ -17,6 +18,7 @@ import {
 } from "../lib/metrics";
 import {
   type LightRouteActivity,
+  buildRouteIndex,
   matchActivityFromIndex,
 } from "../lib/polyline";
 import { useLightRoutes } from "../lib/useLightRoutes";
@@ -39,6 +41,7 @@ interface HomeViewProps {
   onOpenAthlete: (athlete: string) => void;
   onOpenCard: (athlete: string) => void;
   onNavigateTab: (tab: TabId) => void;
+  onOpenMapAt?: (target: { center: [number, number]; zoom: number }) => void;
   onSelectActivity?: (activity: Activity, route: LightRouteActivity | null) => void;
 }
 
@@ -188,9 +191,25 @@ export function HomeView({
   onOpenAthlete,
   onOpenCard,
   onNavigateTab,
+  onOpenMapAt,
   onSelectActivity,
 }: HomeViewProps) {
-  const { routes: lightRoutes, routeIndex } = useLightRoutes(season, refreshNonce);
+  // Load all-time lightweight routes once so Nearby stays populated early in a season
+  // and filter in memory for current-year activity matching (no duplicate 500 KB fetch).
+  const { routes: allLightRoutes } = useLightRoutes(season, refreshNonce, true, "all");
+
+  const lightRoutes = useMemo(() => {
+    if (!allLightRoutes) return null;
+    const prefix = `${season.year}-`;
+    return allLightRoutes.filter((r) => r.dateStr.startsWith(prefix));
+  }, [allLightRoutes, season.year]);
+
+  const routeIndex = useMemo(() => buildRouteIndex(lightRoutes), [lightRoutes]);
+
+  const handleOpenNearbyMap = (target: { center: [number, number]; zoom: number }) => {
+    if (onOpenMapAt) onOpenMapAt(target);
+    else onNavigateTab("territory");
+  };
 
   const summary = useMemo(
     () => computeHomePersonalSummary(yearActivities, me, todayStr, season),
@@ -220,21 +239,30 @@ export function HomeView({
 
   if (!summary) {
     return (
-      <div className="border-b border-[var(--border)] bg-[var(--surface)] px-4 py-6 sm:px-6 lg:border-x">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text)] sm:text-3xl">
-            Hello, {me}
-          </h1>
-          <button
-            type="button"
-            onClick={() => onOpenCard(me)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface-subtle)]"
-          >
-            <CreditCard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            {reviewYear ? `${reviewYear} in Review` : "Year in Review"}
-          </button>
+      <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
+        <div className="px-4 py-6 sm:px-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--text)] sm:text-3xl">
+              Hello, {me}
+            </h1>
+            <button
+              type="button"
+              onClick={() => onOpenCard(me)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface-subtle)]"
+            >
+              <CreditCard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              {reviewYear ? `${reviewYear} in Review` : "Year in Review"}
+            </button>
+          </div>
+          <EmptyState message={`No activities logged yet in ${season.year}.`} />
         </div>
-        <EmptyState message={`No activities logged yet in ${season.year}.`} />
+
+        <NearbyHeatmapCard
+          me={me}
+          routes={allLightRoutes}
+          isDark={isDark}
+          onOpenMap={handleOpenNearbyMap}
+        />
       </div>
     );
   }
@@ -682,6 +710,14 @@ export function HomeView({
           </div>
         )}
       </section>
+
+      {/* 4. Compact Nearby Heatmap Preview */}
+      <NearbyHeatmapCard
+        me={me}
+        routes={allLightRoutes}
+        isDark={isDark}
+        onOpenMap={handleOpenNearbyMap}
+      />
     </div>
   );
 }

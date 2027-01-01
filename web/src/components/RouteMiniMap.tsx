@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TILE_SIZE, lonLatToWorldPx } from "../lib/geo";
 import { decodePolyline } from "../lib/polyline";
 
 interface RouteMiniMapProps {
@@ -11,21 +12,8 @@ interface RouteMiniMapProps {
 
 const PAD_X = 22;
 const PAD_Y = 18;
-const TILE_SIZE = 256;
 const MIN_ZOOM = 8;
 const MAX_ZOOM = 16;
-
-function clampLat(lat: number): number {
-  return Math.max(-85.0511, Math.min(85.0511, lat));
-}
-
-function lonLatToWorldPx(lon: number, lat: number, zoom: number): [number, number] {
-  const worldSize = TILE_SIZE * Math.pow(2, zoom);
-  const x = ((lon + 180) / 360) * worldSize;
-  const sinLat = Math.sin((clampLat(lat) * Math.PI) / 180);
-  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldSize;
-  return [x, y];
-}
 
 export function RouteMiniMap({
   poly,

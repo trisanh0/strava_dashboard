@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
+import { ArrowUpRight, HelpCircle, Loader2, Locate, LocateFixed, X } from "lucide-react";
 import { MapHelpModal } from "../components/MapHelpModal";
 import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EmptyState, SegmentedControl } from "../components/ui";
 import { MAP_STYLES } from "../lib/constants";
+import { DEFAULT_MAP_CENTER } from "../lib/geo";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
+import { useUserLocation } from "../lib/useUserLocation";
 import {
   type SeasonConfig,
   getTeamColor,
@@ -38,6 +40,8 @@ interface TerritoryViewProps {
   highlightRoute?: LightRouteActivity | null;
   onSelectHighlightRoute?: (route: LightRouteActivity) => void;
   onClearHighlightRoute?: () => void;
+  initialMapTarget?: { center: [number, number]; zoom: number } | null;
+  onConsumeInitialMapTarget?: () => void;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -96,14 +100,20 @@ export function TerritoryView({
   highlightRoute = null,
   onSelectHighlightRoute,
   onClearHighlightRoute,
+  initialMapTarget = null,
+  onConsumeInitialMapTarget,
 }: TerritoryViewProps) {
   const [dataset, setDataset] = useState<TerritoryDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [locNoticeDismissed, setLocNoticeDismissed] = useState(false);
+
+  const { coords: userCoords, status: locStatus, error: locError, locate: locateUser } =
+    useUserLocation();
 
   const hasTeams = isTeamSeason(season);
   const [viewMode, setViewMode] = useState<MapViewMode>(() =>
-    highlightRoute ? "heatmap" : isTeamSeason(season) ? "territory" : "heatmap",
+    highlightRoute || initialMapTarget ? "heatmap" : isTeamSeason(season) ? "territory" : "heatmap",
   );
   const [territoryRule, setTerritoryRule] = useState<TerritoryRule>("turf_visits");
   const [selectedMonth, setSelectedMonth] = useState<string | "all" | null>(null);
@@ -130,6 +140,29 @@ export function TerritoryView({
     filterTeam: string | null;
   }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null, filterTeam: null });
   const initialFitDoneRef = useRef(false);
+  const pendingFlyToUserRef = useRef(false);
+  const pendingMapTargetRef = useRef<{ center: [number, number]; zoom: number } | null>(
+    initialMapTarget,
+  );
+
+  useEffect(() => {
+    if (!initialMapTarget) return;
+    pendingMapTargetRef.current = initialMapTarget;
+    setViewMode("heatmap");
+    setFilterAthlete(null);
+    setFilterTeam(null);
+    initialFitDoneRef.current = true;
+    if (mapRef.current) {
+      mapRef.current.stop();
+      mapRef.current.jumpTo({
+        center: initialMapTarget.center,
+        zoom: initialMapTarget.zoom,
+        pitch: 0,
+      });
+      pendingMapTargetRef.current = null;
+      onConsumeInitialMapTarget?.();
+    }
+  }, [initialMapTarget, onConsumeInitialMapTarget]);
 
   // Clear stale quick filters when switching active profile or season
   useEffect(() => {
@@ -291,8 +324,11 @@ export function TerritoryView({
     const map = new maplibregl.Map({
       container: el,
       style: styleUrl,
-      center: cameraRef.current?.center ?? [174.7633, -36.8485],
-      zoom: cameraRef.current?.zoom ?? 10.6,
+      center:
+        pendingMapTargetRef.current?.center ??
+        cameraRef.current?.center ??
+        DEFAULT_MAP_CENTER,
+      zoom: pendingMapTargetRef.current?.zoom ?? cameraRef.current?.zoom ?? 10.6,
       pitch: 0,
       bearing: 0,
       attributionControl: { compact: true },
@@ -560,6 +596,10 @@ export function TerritoryView({
         type: "geojson",
         data: EMPTY_FC,
       });
+      map.addSource("user-location", {
+        type: "geojson",
+        data: EMPTY_FC,
+      });
 
       const contestedRamp: [string, string, string, string] = isDark
         ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
@@ -747,6 +787,31 @@ export function TerritoryView({
         },
       });
 
+      // Live client-side user location dot (always rendered above hexes, heatmap, fog, and routes)
+      map.addLayer({
+        id: "user-location-halo",
+        type: "circle",
+        source: "user-location",
+        paint: {
+          "circle-radius": 15,
+          "circle-color": isDark ? "#3b82f6" : "#2563eb",
+          "circle-opacity": isDark ? 0.25 : 0.2,
+          "circle-pitch-alignment": "map",
+        },
+      });
+      map.addLayer({
+        id: "user-location-dot",
+        type: "circle",
+        source: "user-location",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": isDark ? "#3b82f6" : "#2563eb",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+          "circle-pitch-alignment": "map",
+        },
+      });
+
       map.on("mousemove", "hex-hit", (e) => {
         const feat = e.features?.[0];
         if (!feat || !feat.properties) return;
@@ -859,7 +924,13 @@ export function TerritoryView({
     };
     map.triggerRepaint();
 
-    if (!initialFitDoneRef.current && !highlightRoute && state.primaryBounds) {
+    if (pendingMapTargetRef.current) {
+      const target = pendingMapTargetRef.current;
+      pendingMapTargetRef.current = null;
+      initialFitDoneRef.current = true;
+      map.jumpTo({ center: target.center, zoom: target.zoom, pitch: 0 });
+      onConsumeInitialMapTarget?.();
+    } else if (!initialFitDoneRef.current && !highlightRoute && state.primaryBounds) {
       initialFitDoneRef.current = true;
       map.fitBounds(state.primaryBounds, {
         padding: { top: 48, bottom: 44, left: 44, right: 44 },
@@ -867,7 +938,80 @@ export function TerritoryView({
         duration: 0,
       });
     }
-  }, [readyMap, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap, highlightRoute]);
+  }, [
+    readyMap,
+    state,
+    effectiveMode,
+    hasRoutes,
+    isDark,
+    filterAthlete,
+    filterTeam,
+    fogBasemap,
+    highlightRoute,
+    onConsumeInitialMapTarget,
+  ]);
+
+  // Sync live client-side user location dot onto MapLibre
+  useEffect(() => {
+    const map = readyMap;
+    if (!map || map !== mapRef.current) return;
+    const src = map.getSource("user-location") as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (!userCoords || locStatus !== "granted") {
+      if (locStatus === "denied" || locStatus === "unavailable" || locStatus === "error") {
+        pendingFlyToUserRef.current = false;
+      }
+      src.setData(EMPTY_FC);
+      return;
+    }
+
+    src.setData({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: userCoords },
+        },
+      ],
+    });
+
+    if (pendingFlyToUserRef.current) {
+      pendingFlyToUserRef.current = false;
+      initialFitDoneRef.current = true;
+      map.stop();
+      map.flyTo({
+        center: userCoords,
+        zoom: Math.max(map.getZoom(), 13.5),
+        pitch: 0,
+        duration: 800,
+      });
+    }
+  }, [readyMap, userCoords, locStatus]);
+
+  useEffect(() => {
+    if (locError) setLocNoticeDismissed(false);
+  }, [locError]);
+
+  const handleLocateClick = useCallback(() => {
+    setLocNoticeDismissed(false);
+    if (locStatus === "granted" && userCoords) {
+      const map = mapRef.current;
+      if (!map) return;
+      initialFitDoneRef.current = true;
+      map.stop();
+      map.flyTo({
+        center: userCoords,
+        zoom: Math.max(map.getZoom(), 13.5),
+        pitch: 0,
+        duration: 800,
+      });
+      return;
+    }
+    pendingFlyToUserRef.current = true;
+    locateUser();
+  }, [locStatus, userCoords, locateUser]);
 
   // Update hex colors when season or theme changes on a mounted map
   useEffect(() => {
@@ -1519,6 +1663,50 @@ export function TerritoryView({
 
         <div className="relative h-[400px] w-full sm:h-[520px]">
           <div ref={mapContainerRef} className="h-full w-full" />
+
+          {/* Floating Locate button aligned below MapLibre zoom controls (zero extra page height) */}
+          <button
+            type="button"
+            onClick={handleLocateClick}
+            disabled={locStatus === "prompting"}
+            aria-label={
+              locStatus === "granted" && userCoords
+                ? "Center on my location"
+                : "Show my location"
+            }
+            title={
+              locStatus === "granted" && userCoords
+                ? "Center on my location"
+                : "Show my location"
+            }
+            className={`absolute right-[10px] top-[78px] z-10 flex h-[31px] w-[31px] items-center justify-center rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-60 ${
+              locStatus === "granted" && userCoords
+                ? "text-blue-600 dark:text-blue-400"
+                : "text-[var(--text)]"
+            }`}
+          >
+            {locStatus === "prompting" ? (
+              <Loader2 className="h-[15px] w-[15px] animate-spin" />
+            ) : (
+              <Locate className="h-[15px] w-[15px]" />
+            )}
+          </button>
+
+          {!locNoticeDismissed &&
+            locError &&
+            (locStatus === "denied" || locStatus === "unavailable" || locStatus === "error") && (
+              <div className="absolute bottom-9 left-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-[3px] border border-[var(--border)] bg-[var(--surface)]/95 px-2.5 py-1 text-[11px] text-[var(--text-muted)] shadow-sm">
+                <span className="truncate">{locError}</span>
+                <button
+                  type="button"
+                  onClick={() => setLocNoticeDismissed(true)}
+                  aria-label="Dismiss location notice"
+                  className="shrink-0 rounded-[2px] p-0.5 text-[var(--text-subtle)] hover:text-[var(--text)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
 
           {/* Legend overlay */}
           {effectiveMode !== "heatmap" && (

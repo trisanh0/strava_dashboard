@@ -86,6 +86,10 @@ export function App() {
     season: SeasonConfig;
   } | null>(null);
   const [highlightRoute, setHighlightRoute] = useState<LightRouteActivity | null>(null);
+  const [initialMapTarget, setInitialMapTarget] = useState<{
+    center: [number, number];
+    zoom: number;
+  } | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [storedIdentity, setStoredIdentity] = useState<string | null>(() => {
     try {
@@ -435,11 +439,23 @@ export function App() {
 
   const handleViewRouteOnMap = useCallback((activityRoute: LightRouteActivity | null) => {
     setDrawerAthlete(null);
+    setInitialMapTarget(null);
     if (activityRoute) {
       setHighlightRoute(activityRoute);
     }
     setRoute((r) => ({ ...r, tab: "territory" }));
     window.scrollTo({ top: 0 });
+  }, []);
+
+  const handleOpenMapAt = useCallback((target: { center: [number, number]; zoom: number }) => {
+    setHighlightRoute(null);
+    setInitialMapTarget(target);
+    setRoute((r) => ({ ...r, tab: "territory" }));
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const handleConsumeInitialMapTarget = useCallback(() => {
+    setInitialMapTarget(null);
   }, []);
 
   if (loading) {
@@ -504,6 +520,7 @@ export function App() {
               onOpenAthlete={setDrawerAthlete}
               onOpenCard={handleOpenCard}
               onNavigateTab={handleNavigateTab}
+              onOpenMapAt={handleOpenMapAt}
               onSelectActivity={handleSelectActivity}
             />
           )}
@@ -563,6 +580,8 @@ export function App() {
                 highlightRoute={highlightRoute}
                 onSelectHighlightRoute={setHighlightRoute}
                 onClearHighlightRoute={() => setHighlightRoute(null)}
+                initialMapTarget={initialMapTarget}
+                onConsumeInitialMapTarget={handleConsumeInitialMapTarget}
               />
             )}
 
