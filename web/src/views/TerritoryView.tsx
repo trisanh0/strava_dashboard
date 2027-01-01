@@ -113,6 +113,7 @@ export function TerritoryView({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const cameraRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
+  const monthStripRef = useRef<HTMLDivElement | null>(null);
   const activeMonthBtnRef = useRef<HTMLButtonElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fogDrawParamsRef = useRef<{
@@ -199,15 +200,22 @@ export function TerritoryView({
       ? null
       : (selectedMonth ?? monthlySummary?.latestActiveMonth ?? null);
 
-  // Keep the active month pill scrolled into view on narrow screens
+  // Keep the active month pill scrolled into view on narrow screens without shifting page scroll
   useEffect(() => {
-    if (resolvedViewMode === "territory" && resolvedMonth && activeMonthBtnRef.current) {
-      activeMonthBtnRef.current.scrollIntoView({
-        inline: "nearest",
-        block: "nearest",
-      });
-    }
-  }, [resolvedViewMode, resolvedMonth]);
+    if (resolvedViewMode !== "territory" || !resolvedMonth || loading) return;
+    const raf = requestAnimationFrame(() => {
+      const strip = monthStripRef.current;
+      const btn = activeMonthBtnRef.current;
+      if (!strip || !btn || strip.scrollWidth <= strip.clientWidth) return;
+      const stripRect = strip.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const targetLeft =
+        btnRect.left - stripRect.left + strip.scrollLeft - (strip.clientWidth - btnRect.width) / 2;
+      const maxLeft = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      strip.scrollLeft = Math.min(maxLeft, Math.max(0, targetLeft));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [resolvedViewMode, resolvedMonth, loading, routeScope, monthlySummary]);
 
   const effectiveMode: TerritoryMode =
     resolvedViewMode === "heatmap"
@@ -1234,7 +1242,10 @@ export function TerritoryView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div
+                  ref={monthStripRef}
+                  className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
                   <button
                     type="button"
                     onClick={() => setSelectedMonth("all")}
