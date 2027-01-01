@@ -1832,9 +1832,15 @@ export function TerritoryView({
         )}
       </section>
 
-      {/* Bottom Flush Split: Standings + Recent Activities */}
-      <div className="grid grid-cols-1 divide-y divide-[var(--border)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-        <div className="lg:col-span-7">
+      {/* Bottom Flush Split: Standings + Recent Activities (Recent Activities first on mobile for Heatmap & Fog) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:divide-x lg:divide-[var(--border)]">
+        <div
+          className={`lg:order-1 lg:col-span-7 ${
+            isTerritoryMode
+              ? "order-1 border-b border-[var(--border)] lg:border-b-0"
+              : "order-2"
+          }`}
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] px-4 py-3.5 sm:px-6">
             <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Standings</h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
@@ -1946,7 +1952,13 @@ export function TerritoryView({
           </div>
         </div>
 
-        <div className="lg:col-span-5">
+        <div
+          className={`lg:order-2 lg:col-span-5 ${
+            isTerritoryMode
+              ? "order-2"
+              : "order-1 border-b border-[var(--border)] lg:border-b-0"
+          }`}
+        >
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
             <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
               Recent Activities
