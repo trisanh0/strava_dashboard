@@ -34,6 +34,7 @@ interface TerritoryViewProps {
   refreshNonce?: number;
   onOpenAthlete: (athlete: string) => void;
   highlightRoute?: LightRouteActivity | null;
+  onSelectHighlightRoute?: (route: LightRouteActivity) => void;
   onClearHighlightRoute?: () => void;
 }
 
@@ -91,6 +92,7 @@ export function TerritoryView({
   refreshNonce = 0,
   onOpenAthlete,
   highlightRoute = null,
+  onSelectHighlightRoute,
   onClearHighlightRoute,
 }: TerritoryViewProps) {
   const [dataset, setDataset] = useState<TerritoryDataset | null>(null);
@@ -112,6 +114,7 @@ export function TerritoryView({
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const localHighlightIdRef = useRef<string | null>(null);
   const cameraRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
   const monthStripRef = useRef<HTMLDivElement | null>(null);
   const activeMonthBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -148,13 +151,18 @@ export function TerritoryView({
   const routeScope: number | "all" =
     resolvedViewMode === "territory" && hasTeams ? season.year : "all";
 
-  // Auto-switch to Heatmap when jumping here with a highlighted route from ActivityDetailModal
+  // Auto-switch to Heatmap when jumping here with a highlighted route from outside TerritoryView
   useEffect(() => {
-    if (highlightRoute) {
-      setViewMode("heatmap");
-      setFilterAthlete(null);
-      setFilterTeam(null);
+    if (!highlightRoute) {
+      localHighlightIdRef.current = null;
+      return;
     }
+    if (localHighlightIdRef.current === highlightRoute.id) {
+      return;
+    }
+    setViewMode("heatmap");
+    setFilterAthlete(null);
+    setFilterTeam(null);
   }, [highlightRoute]);
 
   useEffect(() => {
@@ -186,6 +194,15 @@ export function TerritoryView({
     () => Boolean(dataset?.activities.some((a) => a.coords && a.coords.length >= 2)),
     [dataset],
   );
+
+  const activitiesById = useMemo(() => {
+    const map = new Map<string, TerritoryDataset["activities"][number]>();
+    if (!dataset) return map;
+    for (const act of dataset.activities) {
+      map.set(act.id, act);
+    }
+    return map;
+  }, [dataset]);
 
   const monthlySummary = useMemo(
     () =>
@@ -542,54 +559,6 @@ export function TerritoryView({
         },
       });
 
-      // Highlighted single route overlay (from ActivityDetailModal)
-      map.addLayer({
-        id: "highlighted-route-glow",
-        type: "line",
-        source: "highlighted-route",
-        layout: {
-          visibility: "none",
-          "line-cap": "round",
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": "#f43f5e",
-          "line-width": 11,
-          "line-blur": 5,
-          "line-opacity": 0.45,
-        },
-      });
-      map.addLayer({
-        id: "highlighted-route-casing",
-        type: "line",
-        source: "highlighted-route",
-        layout: {
-          visibility: "none",
-          "line-cap": "round",
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": isDark ? "#0a0a0c" : "#ffffff",
-          "line-width": 6.5,
-          "line-opacity": 0.9,
-        },
-      });
-      map.addLayer({
-        id: "highlighted-route-core",
-        type: "line",
-        source: "highlighted-route",
-        layout: {
-          visibility: "none",
-          "line-cap": "round",
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": "#f43f5e",
-          "line-width": 3.8,
-          "line-opacity": 1,
-        },
-      });
-
       // Fog of World veil
       map.addLayer({
         id: "fog-mask",
@@ -622,6 +591,54 @@ export function TerritoryView({
           "line-color": fogEdgeColor,
           "line-width": 1.1,
           "line-opacity": ["case", ["get", "isFilteredOut"], 0.08, isDark ? 0.68 : 0.58],
+        },
+      });
+
+      // Highlighted single route overlay (renders above both Heatmap routes and Territory hexes)
+      map.addLayer({
+        id: "highlighted-route-glow",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#f43f5e",
+          "line-width": 11,
+          "line-blur": 5,
+          "line-opacity": 0.45,
+        },
+      });
+      map.addLayer({
+        id: "highlighted-route-casing",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": isDark ? "#0a0a0c" : "#ffffff",
+          "line-width": 6.5,
+          "line-opacity": 0.92,
+        },
+      });
+      map.addLayer({
+        id: "highlighted-route-core",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#f43f5e",
+          "line-width": 3.8,
+          "line-opacity": 1,
         },
       });
 
@@ -1629,45 +1646,73 @@ export function TerritoryView({
             </h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
               {filterAthlete
-                ? `${filterAthlete} · click to zoom`
+                ? `${filterAthlete} · click to highlight`
                 : filterTeam
-                  ? `${getTeamLabel(filterTeam, season)} · click to zoom`
-                  : "Click to zoom"}
+                  ? `${getTeamLabel(filterTeam, season)} · click to highlight`
+                  : "Click to highlight"}
             </span>
           </div>
 
           <div className="max-h-[460px] divide-y divide-[var(--border)] overflow-y-auto">
-            {recentEvents.map((ev) => (
-              <button
-                key={ev.id}
-                type="button"
-                onClick={() => flyToPoint(ev.centroid, 12.6)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)] sm:px-5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <AthleteAvatar
-                    name={ev.name}
-                    color={getTeamColor(ev.team, isDark, season)}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-[12.5px] font-semibold text-[var(--text)]">
-                      {ev.name} · {ev.title || ev.type}
-                    </div>
-                    <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
-                      {formatDateDisplay(ev.dateStr)} · {ev.distanceKm.toFixed(1)} km ·{" "}
-                      {formatEffort(ev.effort)} eff
+            {recentEvents.map((ev) => {
+              const isSelected = highlightRoute?.id === ev.id;
+              const teamColor = getTeamColor(ev.team, isDark, season);
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    const act = activitiesById.get(ev.id);
+                    if (act?.poly && onSelectHighlightRoute) {
+                      localHighlightIdRef.current = act.id;
+                      if (effectiveMode === "fog" && hasRoutes) {
+                        setViewMode("heatmap");
+                      }
+                      onSelectHighlightRoute({
+                        id: act.id,
+                        name: act.name,
+                        team: act.team,
+                        type: act.type,
+                        title: act.title ?? "",
+                        dateStr: act.dateStr,
+                        startTs: act.startTs ?? 0,
+                        distanceKm: act.distanceKm,
+                        effort: act.effort,
+                        bbox: act.bbox,
+                        poly: act.poly,
+                      });
+                      return;
+                    }
+                    flyToPoint(ev.centroid, 12.6);
+                  }}
+                  style={isSelected ? { borderLeft: `3px solid ${teamColor}` } : undefined}
+                  className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors sm:px-5 ${
+                    isSelected
+                      ? "bg-[var(--surface-subtle)]"
+                      : "hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AthleteAvatar name={ev.name} color={teamColor} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-[12.5px] font-semibold text-[var(--text)]">
+                        {ev.name} · {ev.title || ev.type}
+                      </div>
+                      <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {formatDateDisplay(ev.dateStr)} · {ev.distanceKm.toFixed(1)} km ·{" "}
+                        {formatEffort(ev.effort)} eff
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="shrink-0 text-right text-[11px] tabular-nums">
-                  <div className="font-bold text-[var(--text)]">+{ev.newHexes} new</div>
-                  {ev.flippedHexes > 0 && (
-                    <div className="text-[var(--text-muted)]">{ev.flippedHexes} flipped</div>
-                  )}
-                </div>
-              </button>
-            ))}
+                  <div className="shrink-0 text-right text-[11px] tabular-nums">
+                    <div className="font-bold text-[var(--text)]">+{ev.newHexes} new</div>
+                    {ev.flippedHexes > 0 && (
+                      <div className="text-[var(--text-muted)]">{ev.flippedHexes} flipped</div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

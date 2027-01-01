@@ -509,6 +509,7 @@ export function App() {
                 refreshNonce={refreshNonce}
                 onOpenAthlete={setDrawerAthlete}
                 highlightRoute={highlightRoute}
+                onSelectHighlightRoute={setHighlightRoute}
                 onClearHighlightRoute={() => setHighlightRoute(null)}
               />
             )}
