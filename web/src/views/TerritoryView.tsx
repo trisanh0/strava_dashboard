@@ -6,6 +6,7 @@ import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EmptyState, SegmentedControl } from "../components/ui";
 import { MAP_STYLES } from "../lib/constants";
 import { DEFAULT_MAP_CENTER } from "../lib/geo";
+import { colorizeDensityCanvas, heatmapRouteAlpha } from "../lib/heatmap";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
 import { useUserLocation } from "../lib/useUserLocation";
@@ -132,13 +133,22 @@ export function TerritoryView({
   const activeMonthBtnRef = useRef<HTMLButtonElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fogDrawParamsRef = useRef<{
-    enabled: boolean;
+    mode: "none" | "fog" | "heatmap";
     isDark: boolean;
     satellite: boolean;
     routes: TerritoryFogRoute[];
     filterAthlete: string | null;
     filterTeam: string | null;
-  }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null, filterTeam: null });
+    hasHighlight: boolean;
+  }>({
+    mode: "none",
+    isDark,
+    satellite: true,
+    routes: [],
+    filterAthlete: null,
+    filterTeam: null,
+    hasHighlight: false,
+  });
   const initialFitDoneRef = useRef(false);
   const pendingFlyToUserRef = useRef(false);
   const pendingMapTargetRef = useRef<{ center: [number, number]; zoom: number } | null>(
@@ -343,12 +353,123 @@ export function TerritoryView({
     const drawFog = (): boolean => {
       const canvas = fogCanvasRef.current;
       const params = fogDrawParamsRef.current;
-      if (!canvas || !params.enabled) return false;
+      if (!canvas || params.mode === "none") return false;
 
       const rect = map.getCanvas().getBoundingClientRect();
       const width = rect.width;
       const height = rect.height;
       if (width <= 0 || height <= 0) return false;
+
+      if (params.mode === "heatmap") {
+        // Render thermal density at capped resolution for silky-smooth panning + natural bloom
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        const targetW = Math.max(1, Math.round(width * scale));
+        const targetH = Math.max(1, Math.round(height * scale));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const hctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!hctx) return false;
+
+        hctx.setTransform(1, 0, 0, 1, 0, 0);
+        hctx.clearRect(0, 0, targetW, targetH);
+
+        const center = map.getCenter();
+        const zoom = map.getZoom();
+        const useFastMerc = map.getBearing() === 0 && map.getPitch() === 0;
+        const worldSize = 512 * Math.pow(2, zoom);
+        const centerMx = center.lng / 360 + 0.5;
+        const cSin = Math.sin(
+          (Math.max(-85.051129, Math.min(85.051129, center.lat)) * Math.PI) / 180,
+        );
+        const centerMy = 0.5 - Math.log((1 + cSin) / (1 - cSin)) / (4 * Math.PI);
+        const halfW = width / 2;
+        const halfH = height / 2;
+
+        const bounds = map.getBounds();
+        const pad = 0.02;
+        const vMinLon = bounds.getWest() - pad;
+        const vMaxLon = bounds.getEast() + pad;
+        const vMinLat = bounds.getSouth() - pad;
+        const vMaxLat = bounds.getNorth() + pad;
+
+        const visible: TerritoryFogRoute[] = [];
+        for (const route of params.routes) {
+          if (params.filterAthlete !== null && route.name !== params.filterAthlete) continue;
+          if (params.filterTeam !== null && route.team !== params.filterTeam) continue;
+          const [rMinLon, rMinLat, rMaxLon, rMaxLat] = route.bbox;
+          if (rMaxLon < vMinLon || rMinLon > vMaxLon || rMaxLat < vMinLat || rMinLat > vMaxLat) {
+            continue;
+          }
+          if (route.coords.length >= 2) visible.push(route);
+        }
+        if (visible.length === 0) return false;
+
+        const coreAlpha = heatmapRouteAlpha(visible.length);
+        const glowAlpha = coreAlpha * 0.42;
+        const coreWidth = Math.max(1.2, Math.min(2.8, 0.9 + (zoom - 10) * 0.34)) * scale;
+        const glowWidth = coreWidth * 2.8;
+        const glowStyle = `rgba(0,0,0,${glowAlpha.toFixed(4)})`;
+        const coreStyle = `rgba(0,0,0,${coreAlpha.toFixed(4)})`;
+
+        hctx.lineCap = "round";
+        hctx.lineJoin = "round";
+
+        for (const route of visible) {
+          const coords = route.coords;
+          const merc = route.merc;
+          const len = coords.length;
+          hctx.beginPath();
+          let lastX = -1e9;
+          let lastY = -1e9;
+          for (let i = 0; i < len; i++) {
+            let x: number;
+            let y: number;
+            if (useFastMerc) {
+              let dmx = merc[i][0] - centerMx;
+              if (dmx > 0.5) dmx -= 1;
+              else if (dmx < -0.5) dmx += 1;
+              x = (halfW + dmx * worldSize) * scale;
+              y = (halfH + (merc[i][1] - centerMy) * worldSize) * scale;
+            } else {
+              const p = map.project(coords[i]);
+              x = p.x * scale;
+              y = p.y * scale;
+            }
+            if (i === 0) {
+              hctx.moveTo(x, y);
+              lastX = x;
+              lastY = y;
+            } else {
+              const dx = x - lastX;
+              const dy = y - lastY;
+              if (i === len - 1 || dx * dx + dy * dy >= 1.5) {
+                hctx.lineTo(x, y);
+                lastX = x;
+                lastY = y;
+              }
+            }
+          }
+          hctx.strokeStyle = glowStyle;
+          hctx.lineWidth = glowWidth;
+          hctx.stroke();
+
+          hctx.strokeStyle = coreStyle;
+          hctx.lineWidth = coreWidth;
+          hctx.stroke();
+        }
+
+        colorizeDensityCanvas(
+          hctx,
+          targetW,
+          targetH,
+          params.isDark,
+          params.hasHighlight ? 0.28 : 1,
+        );
+        return true;
+      }
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.round(width * dpr);
@@ -906,8 +1027,8 @@ export function TerritoryView({
     map.setLayoutProperty("satellite-labels", "visibility", showSatellite ? "visible" : "none");
     map.setLayoutProperty("hex-fill", "visibility", isHexTurf ? "visible" : "none");
     map.setLayoutProperty("hex-outline", "visibility", isHexTurf ? "visible" : "none");
-    map.setLayoutProperty("routes-glow", "visibility", isHeatmap ? "visible" : "none");
-    map.setLayoutProperty("routes-core", "visibility", isHeatmap ? "visible" : "none");
+    map.setLayoutProperty("routes-glow", "visibility", "none");
+    map.setLayoutProperty("routes-core", "visibility", "none");
     map.setLayoutProperty("fog-mask", "visibility", isHexFog ? "visible" : "none");
     map.setLayoutProperty("fog-cleared-fill", "visibility", isHexFog ? "visible" : "none");
     map.setLayoutProperty("fog-edge-line", "visibility", isHexFog ? "visible" : "none");
@@ -915,12 +1036,13 @@ export function TerritoryView({
     map.setLayoutProperty("hex-hover-line", "visibility", isHeatmap || isSmoothFog ? "none" : "visible");
 
     fogDrawParamsRef.current = {
-      enabled: isSmoothFog,
+      mode: isSmoothFog ? "fog" : isHeatmap ? "heatmap" : "none",
       isDark,
       satellite: showSatellite,
       routes: state.fogRoutes,
       filterAthlete,
       filterTeam,
+      hasHighlight: Boolean(highlightRoute),
     };
     map.triggerRepaint();
 

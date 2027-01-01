@@ -7,6 +7,7 @@ import {
   lonLatToWorldPx,
   worldPxToLonLat,
 } from "../lib/geo";
+import { colorizeDensityCanvas, heatmapRouteAlpha } from "../lib/heatmap";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
 import { useUserLocation } from "../lib/useUserLocation";
 
@@ -75,6 +76,7 @@ export function NearbyHeatmapCard({
 }: NearbyHeatmapCardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const decodedCacheRef = useRef<Map<string, [number, number][]>>(new Map());
   const [boxSize, setBoxSize] = useState({ width: 420, height: 156 });
 
@@ -188,14 +190,28 @@ export function NearbyHeatmapCard({
     ctx.clearRect(0, 0, width, height);
 
     if (visibleRoutes.length > 0) {
-      const cache = decodedCacheRef.current;
-      const glowAlpha = isDark ? 0.08 : 0.065;
-      const coreAlpha = isDark ? 0.24 : 0.2;
-      const coreColor = isDark ? `rgba(251, 113, 133, ${coreAlpha})` : `rgba(225, 29, 72, ${coreAlpha})`;
-      const glowColor = `rgba(244, 63, 94, ${glowAlpha})`;
+      let heatCanvas = heatCanvasRef.current;
+      if (!heatCanvas) {
+        heatCanvas = document.createElement("canvas");
+        heatCanvasRef.current = heatCanvas;
+      }
+      if (heatCanvas.width !== width || heatCanvas.height !== height) {
+        heatCanvas.width = width;
+        heatCanvas.height = height;
+      }
+      const hctx = heatCanvas.getContext("2d", { willReadFrequently: true });
+      if (hctx) {
+        hctx.clearRect(0, 0, width, height);
+        hctx.lineCap = "round";
+        hctx.lineJoin = "round";
 
-      const traceAll = () => {
-        ctx.beginPath();
+        const cache = decodedCacheRef.current;
+        const coreAlpha = heatmapRouteAlpha(visibleRoutes.length);
+        const glowAlpha = coreAlpha * 0.42;
+        const glowStyle = `rgba(0,0,0,${glowAlpha.toFixed(4)})`;
+        const coreStyle = `rgba(0,0,0,${coreAlpha.toFixed(4)})`;
+
+        // Draw each route separately so overlapping corridors accumulate alpha density
         for (const r of visibleRoutes) {
           const cacheKey = r.id || r.poly.slice(0, 24);
           let coords = cache.get(cacheKey);
@@ -205,6 +221,7 @@ export function NearbyHeatmapCard({
           }
           if (coords.length < 2) continue;
 
+          hctx.beginPath();
           let lastX = -1e9;
           let lastY = -1e9;
           for (let i = 0; i < coords.length; i++) {
@@ -212,34 +229,32 @@ export function NearbyHeatmapCard({
             const x = wx - viewport.originX;
             const y = wy - viewport.originY;
             if (i === 0) {
-              ctx.moveTo(x, y);
+              hctx.moveTo(x, y);
               lastX = x;
               lastY = y;
             } else {
               const dx = x - lastX;
               const dy = y - lastY;
               if (i === coords.length - 1 || dx * dx + dy * dy >= 1.5) {
-                ctx.lineTo(x, y);
+                hctx.lineTo(x, y);
                 lastX = x;
                 lastY = y;
               }
             }
           }
+
+          hctx.strokeStyle = glowStyle;
+          hctx.lineWidth = 4.6;
+          hctx.stroke();
+
+          hctx.strokeStyle = coreStyle;
+          hctx.lineWidth = 1.8;
+          hctx.stroke();
         }
-      };
 
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      traceAll();
-      ctx.strokeStyle = glowColor;
-      ctx.lineWidth = 4.5;
-      ctx.stroke();
-
-      traceAll();
-      ctx.strokeStyle = coreColor;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+        colorizeDensityCanvas(hctx, width, height, isDark);
+        ctx.drawImage(heatCanvas, 0, 0, width, height);
+      }
     }
 
     if (usingUserLocation) {
