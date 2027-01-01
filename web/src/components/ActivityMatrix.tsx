@@ -33,6 +33,7 @@ interface ActivityMatrixProps {
   isDark: boolean;
   me?: string | null;
   onOpenAthlete: (athlete: string) => void;
+  onSelectActivity?: (activity: Activity) => void;
 }
 
 export const ActivityMatrix = memo(function ActivityMatrix({
@@ -42,6 +43,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
   isDark,
   me = null,
   onOpenAthlete,
+  onSelectActivity,
 }: ActivityMatrixProps) {
   const hasTeams = isTeamSeason(season);
   const [mode, setMode] = useState<MatrixMode>(() => (hasTeams ? "balance" : "All"));
@@ -503,9 +505,22 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 {displaySessions.map((a) => (
                   <div
                     key={a.id}
-                    className={`flex items-center justify-between gap-3 rounded px-1 py-2 text-xs ${
-                      me && a.name === me && mode !== "Me" ? "bg-[var(--surface)]/70" : ""
-                    }`}
+                    role={onSelectActivity ? "button" : undefined}
+                    tabIndex={onSelectActivity ? 0 : undefined}
+                    onClick={onSelectActivity ? () => onSelectActivity(a) : undefined}
+                    onKeyDown={
+                      onSelectActivity
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectActivity(a);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`flex items-center justify-between gap-3 rounded-[2px] px-1.5 py-2 text-xs transition-colors ${
+                      onSelectActivity ? "cursor-pointer hover:bg-[var(--surface-hover)]" : ""
+                    } ${me && a.name === me && mode !== "Me" ? "bg-[var(--surface)]/70" : ""}`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <AthleteAvatar
@@ -515,7 +530,10 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                       />
                       <button
                         type="button"
-                        onClick={() => onOpenAthlete(a.name)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenAthlete(a.name);
+                        }}
                         className="truncate font-semibold text-[var(--text)] hover:underline"
                       >
                         {a.name}

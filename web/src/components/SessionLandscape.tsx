@@ -10,6 +10,7 @@ interface SessionLandscapeProps {
   isDark: boolean;
   me?: string | null;
   onOpenAthlete: (athlete: string) => void;
+  onSelectActivity?: (activity: Activity) => void;
 }
 
 type AxisMode = "distance" | "duration";
@@ -44,6 +45,7 @@ export const SessionLandscape = memo(function SessionLandscape({
   isDark,
   me = null,
   onOpenAthlete,
+  onSelectActivity,
 }: SessionLandscapeProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(520);
@@ -317,7 +319,7 @@ export const SessionLandscape = memo(function SessionLandscape({
                 strokeWidth={isHovered ? 1.5 : isMe ? 0.8 : 0}
                 className="cursor-pointer"
                 onMouseEnter={() => setHoveredId(a.id)}
-                onClick={() => onOpenAthlete(a.name)}
+                onClick={() => (onSelectActivity ? onSelectActivity(a) : onOpenAthlete(a.name))}
               />
             );
           })}
@@ -365,7 +367,11 @@ export const SessionLandscape = memo(function SessionLandscape({
           {stats.top ? (
             <button
               type="button"
-              onClick={() => onOpenAthlete(stats.top!.name)}
+              onClick={() =>
+                onSelectActivity
+                  ? onSelectActivity(stats.top!)
+                  : onOpenAthlete(stats.top!.name)
+              }
               className="truncate font-semibold text-[var(--text)] hover:underline"
             >
               {stats.top.name} ({formatEffort(stats.top.effort)})

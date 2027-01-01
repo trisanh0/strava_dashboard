@@ -6,10 +6,16 @@ import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { IdentityPicker } from "./components/IdentityPicker";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { computeRosterByTeam } from "./lib/metrics";
-import { type LightRouteActivity, invalidateLightRoutesCache } from "./lib/polyline";
+import {
+  type LightRouteActivity,
+  invalidateLightRoutesCache,
+  loadLightRoutes,
+  matchActivityToRoute,
+} from "./lib/polyline";
 import {
   AVAILABLE_YEARS,
   REVIEW_SEASON_YEAR,
+  type SeasonConfig,
   getActiveSeasonYear,
   getSeason,
 } from "./lib/seasons";
@@ -76,6 +82,7 @@ export function App() {
   const [selectedActivityModal, setSelectedActivityModal] = useState<{
     activity: Activity;
     route: LightRouteActivity | null;
+    season: SeasonConfig;
   } | null>(null);
   const [highlightRoute, setHighlightRoute] = useState<LightRouteActivity | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -382,13 +389,33 @@ export function App() {
   };
 
   const handleSelectActivity = useCallback(
-    (activity: Activity, activityRoute: LightRouteActivity | null) => {
-      setSelectedActivityModal({ activity, route: activityRoute });
+    (
+      activity: Activity,
+      activityRoute?: LightRouteActivity | null,
+      activitySeason?: SeasonConfig,
+    ) => {
+      const targetSeason = activitySeason ?? season;
+      setSelectedActivityModal({
+        activity,
+        route: activityRoute ?? null,
+        season: targetSeason,
+      });
+      if (activityRoute === undefined) {
+        loadLightRoutes(targetSeason.year, false, targetSeason.routesFallback).then((routes) => {
+          if (!routes) return;
+          const matched = matchActivityToRoute(activity, routes);
+          if (!matched) return;
+          setSelectedActivityModal((cur) =>
+            cur && cur.activity.id === activity.id ? { ...cur, route: matched } : cur,
+          );
+        });
+      }
     },
-    [],
+    [season],
   );
 
   const handleViewRouteOnMap = useCallback((activityRoute: LightRouteActivity | null) => {
+    setDrawerAthlete(null);
     if (activityRoute) {
       setHighlightRoute(activityRoute);
     }
@@ -467,6 +494,7 @@ export function App() {
               me={me}
               onOpenAthlete={setDrawerAthlete}
               onOpenMatchup={handleOpenMatchup}
+              onSelectActivity={handleSelectActivity}
             />
           )}
 
@@ -482,6 +510,7 @@ export function App() {
                 onSubviewChange={(replaySub) => setRoute((r) => ({ ...r, replaySub }))}
                 onSelectAthlete={(replayAthlete) => setRoute((r) => ({ ...r, replayAthlete }))}
                 onOpenAthlete={setDrawerAthlete}
+                onSelectActivity={(act) => handleSelectActivity(act, undefined, reviewSeason)}
               />
             )}
 
@@ -545,7 +574,7 @@ export function App() {
       <ActivityDetailModal
         activity={selectedActivityModal?.activity ?? null}
         route={selectedActivityModal?.route ?? null}
-        season={season}
+        season={selectedActivityModal?.season ?? season}
         isDark={isDark}
         onClose={() => setSelectedActivityModal(null)}
         onViewOnMap={handleViewRouteOnMap}
@@ -561,6 +590,7 @@ export function App() {
         onClose={() => setDrawerAthlete(null)}
         onOpenCard={handleOpenCard}
         onCompare={handleOpenMatchup}
+        onSelectActivity={(act, rt) => handleSelectActivity(act, rt, drawerSeason)}
       />
     </>
   );

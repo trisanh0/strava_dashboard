@@ -347,10 +347,17 @@ export function LogView({
                         {formatDateDisplay(a.dateStr)}
                       </td>
                       <td className="py-2.5 pr-4">
-                        <div className="inline-flex items-center gap-2 font-semibold text-[var(--text)]">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenAthlete(a.name);
+                          }}
+                          className="inline-flex items-center gap-2 font-semibold text-[var(--text)] hover:underline"
+                        >
                           <AthleteAvatar name={a.name} color={color} size="sm" />
                           <span>{a.name}</span>
-                        </div>
+                        </button>
                       </td>
                       <td className="py-2.5 pr-4">
                         <div className="flex items-center gap-1.5 text-[var(--text)]">

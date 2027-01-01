@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRightLeft, CreditCard, X } from "lucide-react";
+import { ArrowRightLeft, CreditCard, MapPin, X } from "lucide-react";
 import type * as echarts from "echarts";
 import { AthleteAvatar, getAthleteAvatarUrl } from "./AthleteAvatar";
 import { EChart, chartThemeColors } from "./EChart";
@@ -10,6 +10,11 @@ import {
   formatDuration,
   formatEffort,
 } from "../lib/metrics";
+import {
+  type LightRouteActivity,
+  loadLightRoutes,
+  matchActivityToRoute,
+} from "../lib/polyline";
 import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
 
 interface AthleteDrawerProps {
@@ -21,6 +26,7 @@ interface AthleteDrawerProps {
   onClose: () => void;
   onOpenCard: (athlete: string) => void;
   onCompare: (a1: string, a2: string) => void;
+  onSelectActivity?: (activity: Activity, route?: LightRouteActivity | null) => void;
 }
 
 export function AthleteDrawer({
@@ -32,13 +38,26 @@ export function AthleteDrawer({
   onClose,
   onOpenCard,
   onCompare,
+  onSelectActivity,
 }: AthleteDrawerProps) {
   const tc = chartThemeColors(isDark);
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
 
   useEffect(() => {
     setPhotoOpen(false);
   }, [athlete]);
+
+  useEffect(() => {
+    if (!athlete) return;
+    let active = true;
+    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
+      if (active) setLightRoutes(routes);
+    });
+    return () => {
+      active = false;
+    };
+  }, [athlete, season.year, season.routesFallback]);
 
   useEffect(() => {
     if (!athlete) return;
@@ -61,6 +80,28 @@ export function AthleteDrawer({
     () => (athlete ? computeAthleteDossier(yearActivities, athlete, todayStr, season) : null),
     [athlete, yearActivities, todayStr, season],
   );
+
+  const athleteRoutes = useMemo(
+    () => (athlete && lightRoutes ? lightRoutes.filter((r) => r.name === athlete) : null),
+    [athlete, lightRoutes],
+  );
+
+  const matchedRoutes = useMemo(() => {
+    const map = new Map<string, LightRouteActivity | null>();
+    if (!dossier || !athleteRoutes) return map;
+    const items = [
+      dossier.bestEffort,
+      dossier.longestSession,
+      dossier.mostElevation,
+      ...dossier.recent,
+    ];
+    for (const act of items) {
+      if (!map.has(act.id)) {
+        map.set(act.id, matchActivityToRoute(act, athleteRoutes));
+      }
+    }
+    return map;
+  }, [dossier, athleteRoutes]);
 
   const chartOption = useMemo<echarts.EChartsOption>(() => {
     if (!dossier) return {};
@@ -255,24 +296,44 @@ export function AthleteDrawer({
               Personal bests
             </div>
             <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              <div className="flex items-center justify-between py-2.5 text-xs">
-                <span className="text-[var(--text-muted)]">Top effort</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
-                  {formatEffort(dossier.bestEffort.effort)} · {dossier.bestEffort.type} ({formatDateDisplay(dossier.bestEffort.dateStr)})
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2.5 text-xs">
-                <span className="text-[var(--text-muted)]">Longest</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
-                  {dossier.longestSession.distanceKm.toFixed(1)} km · {dossier.longestSession.type} ({formatDateDisplay(dossier.longestSession.dateStr)})
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-2.5 text-xs">
-                <span className="text-[var(--text-muted)]">Most climb</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
-                  +{Math.round(dossier.mostElevation.elevationM).toLocaleString("en-US")} m ({formatDateDisplay(dossier.mostElevation.dateStr)})
-                </span>
-              </div>
+              {[
+                {
+                  key: "best-effort",
+                  label: "Top effort",
+                  act: dossier.bestEffort,
+                  value: `${formatEffort(dossier.bestEffort.effort)} · ${dossier.bestEffort.type} (${formatDateDisplay(dossier.bestEffort.dateStr)})`,
+                },
+                {
+                  key: "longest",
+                  label: "Longest",
+                  act: dossier.longestSession,
+                  value: `${dossier.longestSession.distanceKm.toFixed(1)} km · ${dossier.longestSession.type} (${formatDateDisplay(dossier.longestSession.dateStr)})`,
+                },
+                {
+                  key: "most-elev",
+                  label: "Most climb",
+                  act: dossier.mostElevation,
+                  value: `+${Math.round(dossier.mostElevation.elevationM).toLocaleString("en-US")} m (${formatDateDisplay(dossier.mostElevation.dateStr)})`,
+                },
+              ].map((pb) => {
+                const route = athleteRoutes ? (matchedRoutes.get(pb.act.id) ?? null) : undefined;
+                return (
+                  <button
+                    key={pb.key}
+                    type="button"
+                    onClick={() => onSelectActivity?.(pb.act, route)}
+                    className="-mx-1.5 flex w-[calc(100%+0.75rem)] items-center justify-between gap-2 rounded-[2px] px-1.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]"
+                  >
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
+                      {pb.label}
+                      {route && <MapPin className="h-3 w-3 text-[var(--text-subtle)]" />}
+                    </span>
+                    <span className="truncate font-bold tabular-nums text-[var(--text)]">
+                      {pb.value}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -282,22 +343,41 @@ export function AthleteDrawer({
               Recent activities
             </div>
             <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
-              {dossier.recent.map((act) => (
-                <div key={act.id} className="flex items-center justify-between py-2.5 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[var(--text)]">{act.type}</div>
-                    <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
-                      {formatDateDisplay(act.dateStr)}
+              {dossier.recent.map((act) => {
+                const route = athleteRoutes ? (matchedRoutes.get(act.id) ?? null) : undefined;
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => onSelectActivity?.(act, route)}
+                    className="-mx-1.5 flex w-[calc(100%+0.75rem)] items-center justify-between gap-3 rounded-[2px] px-1.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-semibold text-[var(--text)]">
+                          {route?.title || act.type}
+                        </span>
+                        {route && (
+                          <MapPin
+                            className="h-3 w-3 shrink-0 text-[var(--text-subtle)]"
+                            aria-label="Has GPS route"
+                          />
+                        )}
+                      </div>
+                      <div className="truncate text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {formatDateDisplay(act.dateStr)}
+                        {route?.title ? ` · ${act.type}` : ""}
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <div className="font-bold text-[var(--text)]">{formatEffort(act.effort)}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      {act.distanceKm.toFixed(1)} km · {formatDuration(act.timeMin)}
+                    <div className="shrink-0 text-right tabular-nums">
+                      <div className="font-bold text-[var(--text)]">{formatEffort(act.effort)}</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {act.distanceKm.toFixed(1)} km · {formatDuration(act.timeMin)}
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -36,6 +36,7 @@ interface SeasonViewProps {
   me?: string | null;
   onOpenAthlete: (athlete: string) => void;
   onOpenMatchup: (a1: string, a2: string) => void;
+  onSelectActivity?: (activity: Activity) => void;
 }
 
 type LadderMetric = "effort" | "distanceKm" | "elevationM" | "sessions";
@@ -420,6 +421,7 @@ export function SeasonView({
   me = null,
   onOpenAthlete,
   onOpenMatchup,
+  onSelectActivity,
 }: SeasonViewProps) {
   const year = season.year;
   const hasTeams = isTeamSeason(season);
@@ -930,19 +932,28 @@ export function SeasonView({
                   label: "Highest effort",
                   sub: `${records.biggestSession.name} · ${records.biggestSession.distanceKm.toFixed(1)} km ${records.biggestSession.type}`,
                   val: formatEffort(records.biggestSession.effort),
-                  onClick: () => onOpenAthlete(records.biggestSession!.name),
+                  onClick: () =>
+                    onSelectActivity
+                      ? onSelectActivity(records.biggestSession!)
+                      : onOpenAthlete(records.biggestSession!.name),
                 },
                 records.longestNonRun && {
                   label: `Longest ${records.longestNonRun.type.toLowerCase()}`,
                   sub: `${records.longestNonRun.name} · ${formatDateDisplay(records.longestNonRun.dateStr)}`,
                   val: `${Math.round(records.longestNonRun.distanceKm)} km`,
-                  onClick: () => onOpenAthlete(records.longestNonRun!.name),
+                  onClick: () =>
+                    onSelectActivity
+                      ? onSelectActivity(records.longestNonRun!)
+                      : onOpenAthlete(records.longestNonRun!.name),
                 },
                 records.biggestClimb && {
                   label: "Most elevation",
                   sub: `${records.biggestClimb.name} · ${records.biggestClimb.type}`,
                   val: `+${Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m`,
-                  onClick: () => onOpenAthlete(records.biggestClimb!.name),
+                  onClick: () =>
+                    onSelectActivity
+                      ? onSelectActivity(records.biggestClimb!)
+                      : onOpenAthlete(records.biggestClimb!.name),
                 },
                 records.mostSessions && {
                   label: "Most sessions",
@@ -1026,6 +1037,7 @@ export function SeasonView({
           isDark={isDark}
           me={me}
           onOpenAthlete={onOpenAthlete}
+          onSelectActivity={onSelectActivity}
         />
       </section>
 
@@ -1038,6 +1050,7 @@ export function SeasonView({
             isDark={isDark}
             me={me}
             onOpenAthlete={onOpenAthlete}
+            onSelectActivity={onSelectActivity}
           />
         </div>
         <div className="min-w-0 lg:col-span-6">

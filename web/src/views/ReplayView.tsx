@@ -44,6 +44,7 @@ interface ReplayViewProps {
   onSubviewChange: (sub: "group" | "personal") => void;
   onSelectAthlete: (athlete: string) => void;
   onOpenAthlete: (athlete: string) => void;
+  onSelectActivity?: (activity: Activity) => void;
 }
 
 export function ReplayView({
@@ -56,6 +57,7 @@ export function ReplayView({
   onSubviewChange,
   onSelectAthlete,
   onOpenAthlete,
+  onSelectActivity,
 }: ReplayViewProps) {
   const year = season.year;
   const [showFullStandings, setShowFullStandings] = useState(true);
@@ -798,7 +800,11 @@ export function ReplayView({
               {records.biggestSession && (
                 <button
                   type="button"
-                  onClick={() => onOpenAthlete(records.biggestSession!.name)}
+                  onClick={() =>
+                    onSelectActivity
+                      ? onSelectActivity(records.biggestSession!)
+                      : onOpenAthlete(records.biggestSession!.name)
+                  }
                   className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
@@ -818,7 +824,11 @@ export function ReplayView({
               {records.longestNonRun && (
                 <button
                   type="button"
-                  onClick={() => onOpenAthlete(records.longestNonRun!.name)}
+                  onClick={() =>
+                    onSelectActivity
+                      ? onSelectActivity(records.longestNonRun!)
+                      : onOpenAthlete(records.longestNonRun!.name)
+                  }
                   className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
@@ -838,7 +848,11 @@ export function ReplayView({
               {records.biggestClimb && (
                 <button
                   type="button"
-                  onClick={() => onOpenAthlete(records.biggestClimb!.name)}
+                  onClick={() =>
+                    onSelectActivity
+                      ? onSelectActivity(records.biggestClimb!)
+                      : onOpenAthlete(records.biggestClimb!.name)
+                  }
                   className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
