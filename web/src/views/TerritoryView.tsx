@@ -1406,84 +1406,75 @@ export function TerritoryView({
           <div ref={mapContainerRef} className="h-full w-full" />
 
           {/* Legend overlay */}
-          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-[3px] border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
-            {effectiveMode === "fog" ? (
-              hasRoutes ? (
-                <>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm border border-[var(--border-strong)] bg-transparent" />
-                    Cleared
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
-                    Unexplored
-                  </span>
-                </>
+          {effectiveMode !== "heatmap" && (
+            <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-[3px] border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+              {effectiveMode === "fog" ? (
+                hasRoutes ? (
+                  <>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm border border-[var(--border-strong)] bg-transparent" />
+                      Cleared
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
+                      Unexplored
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="h-2.5 w-2.5 rounded-sm border"
+                        style={{ borderColor: fogEdgeColor, backgroundColor: "transparent" }}
+                      />
+                      Cleared
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
+                      Unexplored
+                    </span>
+                  </>
+                )
               ) : (
                 <>
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      className="h-2.5 w-2.5 rounded-sm border"
-                      style={{ borderColor: fogEdgeColor, backgroundColor: "transparent" }}
-                    />
-                    Cleared
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
-                    Unexplored
+                  {season.teams.map((t) => (
+                    <span key={t.id} className="flex items-center gap-1.5">
+                      <span
+                        className="h-2.5 w-2.5 rounded-sm"
+                        style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
+                      />
+                      {getTeamShortLabel(t.id, season)}
+                    </span>
+                  ))}
+                  {effectiveMode === "turf_visits" && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: contestedColor }} />
+                      Contested
+                    </span>
+                  )}
+                  <span className="flex items-center gap-1 text-[var(--text-subtle)]">
+                    <span>1</span>
+                    {(isDark
+                      ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
+                      : ["#d4d4d8", "#a1a1aa", "#71717a", "#3f3f46"]
+                    ).map((c, i) => (
+                      <span
+                        key={c}
+                        className="h-2.5 w-2.5 rounded-[2px]"
+                        style={{
+                          backgroundColor: c,
+                          opacity: isDark
+                            ? [0.38, 0.54, 0.72, 0.88][i]
+                            : [0.45, 0.6, 0.74, 0.88][i],
+                        }}
+                      />
+                    ))}
+                    <span>5+ visits</span>
                   </span>
                 </>
-              )
-            ) : effectiveMode === "heatmap" ? (
-              <>
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm"
-                    style={{ backgroundColor: heatmapCoreColor }}
-                  />
-                  All-time routes
-                </span>
-                <span className="text-[var(--text-subtle)]">Brighter means more routes</span>
-              </>
-            ) : (
-              <>
-                {season.teams.map((t) => (
-                  <span key={t.id} className="flex items-center gap-1.5">
-                    <span
-                      className="h-2.5 w-2.5 rounded-sm"
-                      style={{ backgroundColor: getTeamColor(t.id, isDark, season) }}
-                    />
-                    {getTeamShortLabel(t.id, season)}
-                  </span>
-                ))}
-                {effectiveMode === "turf_visits" && (
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: contestedColor }} />
-                    Contested
-                  </span>
-                )}
-                <span className="flex items-center gap-1 text-[var(--text-subtle)]">
-                  <span>1</span>
-                  {(isDark
-                    ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
-                    : ["#d4d4d8", "#a1a1aa", "#71717a", "#3f3f46"]
-                  ).map((c, i) => (
-                    <span
-                      key={c}
-                      className="h-2.5 w-2.5 rounded-[2px]"
-                      style={{
-                        backgroundColor: c,
-                        opacity: isDark
-                          ? [0.38, 0.54, 0.72, 0.88][i]
-                          : [0.45, 0.6, 0.74, 0.88][i],
-                      }}
-                    />
-                  ))}
-                  <span>5+ visits</span>
-                </span>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Highlighted route banner docked directly below map */}
