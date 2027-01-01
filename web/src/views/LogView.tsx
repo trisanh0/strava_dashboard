@@ -7,9 +7,9 @@ import type { Activity } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../lib/metrics";
 import {
   type LightRouteActivity,
-  loadLightRoutes,
-  matchActivityToRoute,
+  matchActivityFromIndex,
 } from "../lib/polyline";
+import { useLightRoutes } from "../lib/useLightRoutes";
 import { type SeasonConfig, getTeamColor, isTeamSeason } from "../lib/seasons";
 
 interface LogViewProps {
@@ -41,19 +41,8 @@ export function LogView({
   const [sortKey, setSortKey] = useState<SortKey>("dateStr");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
-  const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
-
   const hasTeams = isTeamSeason(season);
-
-  useEffect(() => {
-    let active = true;
-    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
-      if (active) setLightRoutes(routes);
-    });
-    return () => {
-      active = false;
-    };
-  }, [season.year, season.routesFallback, refreshNonce]);
+  const { routes: lightRoutes, routeIndex } = useLightRoutes(season, refreshNonce);
 
   useEffect(() => {
     if (!me && scopeFilter === "Me") {
@@ -73,32 +62,15 @@ export function LogView({
     }
   }, [me, hasTeams, scopeFilter, season.teams]);
 
-  const routeBuckets = useMemo(() => {
-    const map = new Map<string, LightRouteActivity[]>();
-    if (!lightRoutes) return map;
-    for (const rt of lightRoutes) {
-      const key = `${rt.name}|${rt.dateStr}`;
-      let list = map.get(key);
-      if (!list) {
-        list = [];
-        map.set(key, list);
-      }
-      list.push(rt);
-    }
-    return map;
-  }, [lightRoutes]);
-
   const matchedById = useMemo(() => {
     const m = new Map<string, LightRouteActivity>();
     if (!lightRoutes) return m;
     for (const act of yearActivities) {
-      const bucket = routeBuckets.get(`${act.name}|${act.dateStr}`);
-      if (!bucket) continue;
-      const found = matchActivityToRoute(act, bucket);
+      const found = matchActivityFromIndex(act, routeIndex);
       if (found) m.set(act.id, found);
     }
     return m;
-  }, [yearActivities, lightRoutes, routeBuckets]);
+  }, [yearActivities, lightRoutes, routeIndex]);
 
   const sportOptions = useMemo(
     () => Array.from(new Set(yearActivities.map((a) => a.type))).sort(),

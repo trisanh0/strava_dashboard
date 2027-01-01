@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { Map as MapIcon, User, X } from "lucide-react";
 import type { Activity } from "../lib/data";
 import {
@@ -9,6 +8,7 @@ import {
 } from "../lib/metrics";
 import type { LightRouteActivity } from "../lib/polyline";
 import { type SeasonConfig, getTeamColor, getTeamLabel, isTeamSeason } from "../lib/seasons";
+import { useDialogLock } from "../lib/useDialogLock";
 import { AthleteAvatar } from "./AthleteAvatar";
 import { RouteMiniMap } from "./RouteMiniMap";
 
@@ -31,22 +31,7 @@ export function ActivityDetailModal({
   onViewOnMap,
   onOpenAthlete,
 }: ActivityDetailModalProps) {
-  useEffect(() => {
-    if (!activity) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [activity, onClose]);
+  useDialogLock(Boolean(activity), onClose, { capture: true });
 
   if (!activity) return null;
 

@@ -12,9 +12,10 @@ import {
 } from "../lib/metrics";
 import {
   type LightRouteActivity,
-  loadLightRoutes,
-  matchActivityToRoute,
+  matchActivityFromIndex,
 } from "../lib/polyline";
+import { useDialogLock } from "../lib/useDialogLock";
+import { useLightRoutes } from "../lib/useLightRoutes";
 import { type SeasonConfig, getTeamColor, getTeamLabel, isTeamSeason } from "../lib/seasons";
 
 interface AthleteDrawerProps {
@@ -23,6 +24,7 @@ interface AthleteDrawerProps {
   season: SeasonConfig;
   todayStr: string;
   isDark: boolean;
+  refreshNonce?: number;
   onClose: () => void;
   onOpenCard: (athlete: string) => void;
   onCompare: (a1: string, a2: string) => void;
@@ -35,6 +37,7 @@ export function AthleteDrawer({
   season,
   todayStr,
   isDark,
+  refreshNonce = 0,
   onClose,
   onOpenCard,
   onCompare,
@@ -42,53 +45,29 @@ export function AthleteDrawer({
 }: AthleteDrawerProps) {
   const tc = chartThemeColors(isDark);
   const [photoOpen, setPhotoOpen] = useState(false);
-  const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
+  const { routes: lightRoutes, routeIndex } = useLightRoutes(
+    season,
+    refreshNonce,
+    Boolean(athlete),
+  );
 
   useEffect(() => {
     setPhotoOpen(false);
   }, [athlete]);
 
-  useEffect(() => {
-    if (!athlete) return;
-    let active = true;
-    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
-      if (active) setLightRoutes(routes);
-    });
-    return () => {
-      active = false;
-    };
-  }, [athlete, season.year, season.routesFallback]);
-
-  useEffect(() => {
-    if (!athlete) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (photoOpen) setPhotoOpen(false);
-        else onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [athlete, photoOpen, onClose]);
+  useDialogLock(Boolean(athlete), () => {
+    if (photoOpen) setPhotoOpen(false);
+    else onClose();
+  });
 
   const dossier = useMemo(
     () => (athlete ? computeAthleteDossier(yearActivities, athlete, todayStr, season) : null),
     [athlete, yearActivities, todayStr, season],
   );
 
-  const athleteRoutes = useMemo(
-    () => (athlete && lightRoutes ? lightRoutes.filter((r) => r.name === athlete) : null),
-    [athlete, lightRoutes],
-  );
-
   const matchedRoutes = useMemo(() => {
     const map = new Map<string, LightRouteActivity | null>();
-    if (!dossier || !athleteRoutes) return map;
+    if (!dossier || !lightRoutes) return map;
     const items = [
       dossier.bestEffort,
       dossier.longestSession,
@@ -97,11 +76,11 @@ export function AthleteDrawer({
     ];
     for (const act of items) {
       if (!map.has(act.id)) {
-        map.set(act.id, matchActivityToRoute(act, athleteRoutes));
+        map.set(act.id, matchActivityFromIndex(act, routeIndex));
       }
     }
     return map;
-  }, [dossier, athleteRoutes]);
+  }, [dossier, lightRoutes, routeIndex]);
 
   const chartOption = useMemo<echarts.EChartsOption>(() => {
     if (!dossier) return {};
@@ -318,7 +297,7 @@ export function AthleteDrawer({
                   value: `+${Math.round(dossier.mostElevation.elevationM).toLocaleString("en-US")} m (${formatDateDisplay(dossier.mostElevation.dateStr)})`,
                 },
               ].map((pb) => {
-                const route = athleteRoutes ? (matchedRoutes.get(pb.act.id) ?? null) : undefined;
+                const route = lightRoutes ? (matchedRoutes.get(pb.act.id) ?? null) : undefined;
                 return (
                   <button
                     key={pb.key}
@@ -346,7 +325,7 @@ export function AthleteDrawer({
             </div>
             <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
               {dossier.recent.map((act) => {
-                const route = athleteRoutes ? (matchedRoutes.get(act.id) ?? null) : undefined;
+                const route = lightRoutes ? (matchedRoutes.get(act.id) ?? null) : undefined;
                 return (
                   <button
                     key={act.id}

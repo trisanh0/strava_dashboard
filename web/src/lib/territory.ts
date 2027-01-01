@@ -367,8 +367,6 @@ export function loadTerritoryData(
   return promise;
 }
 
-export const loadTerritorySample = loadTerritoryData;
-
 function signedRingArea(ring: [number, number][]): number {
   let sum = 0;
   for (let i = 0; i < ring.length - 1; i++) {

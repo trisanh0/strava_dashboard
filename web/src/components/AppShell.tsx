@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { REVIEW_SEASON_YEAR, type SeasonConfig, getTeamColor } from "../lib/seasons";
 import { AthleteAvatar } from "./AthleteAvatar";
+import { BrandMark } from "./ui";
 
 export type TabId = "home" | "season" | "replay" | "matchups" | "territory" | "log";
 
@@ -77,14 +78,6 @@ export function AppShell({
   const visibleTabs = me ? TABS : TABS.filter((t) => t.id !== "home");
   const mobileBottomTabs = visibleTabs.filter((t) => t.id !== "replay");
   const myTeamColor = myTeam ? getTeamColor(myTeam, isDark, season) : "#71717a";
-  const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
-  const logoColorB = season.teams[1]
-    ? getTeamColor(season.teams[1].id, isDark, season)
-    : season.teams.length === 1
-      ? isDark
-        ? "#a1a1aa"
-        : "#71717a"
-      : "#3b82f6";
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -98,10 +91,7 @@ export function AppShell({
                 onClick={() => onSelectTab(me ? "home" : "season")}
                 className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
               >
-                <svg width="16" height="16" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
-                  <path d="M3 15L9 5" stroke={logoColorA} strokeWidth="3.4" />
-                  <path d="M11 15L17 5" stroke={logoColorB} strokeWidth="3.4" />
-                </svg>
+                <BrandMark season={season} isDark={isDark} size={16} />
                 <span className="text-[13.5px] font-bold tracking-tight text-[var(--text)]">
                   Sleep Comp
                 </span>

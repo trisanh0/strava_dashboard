@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import maplibregl from "maplibre-gl";
-import { AUCKLAND_COORDS } from "../lib/constants";
+import { AUCKLAND_COORDS, MAP_STYLES } from "../lib/constants";
 import type { JourneyMilestones } from "../lib/metrics";
 
 interface JourneyMapProps {
@@ -67,9 +67,7 @@ export function JourneyMap({
 
   const { reached, current, nextStop, waypoints, totalKm } = milestones;
 
-  const styleUrl = isDark
-    ? "https://tiles.openfreemap.org/styles/dark"
-    : "https://tiles.openfreemap.org/styles/positron";
+  const styleUrl = isDark ? MAP_STYLES.dark : MAP_STYLES.light;
 
   const bounds = useMemo(() => {
     const lons = [AUCKLAND_COORDS.lon, current.lon];

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, CreditCard, MapPin, User } from "lucide-react";
 import type { TabId } from "../components/AppShell";
 import { AthleteAvatar } from "../components/AthleteAvatar";
@@ -17,9 +17,9 @@ import {
 } from "../lib/metrics";
 import {
   type LightRouteActivity,
-  loadLightRoutes,
-  matchActivityToRoute,
+  matchActivityFromIndex,
 } from "../lib/polyline";
+import { useLightRoutes } from "../lib/useLightRoutes";
 import {
   type SeasonConfig,
   getTeamColor,
@@ -190,17 +190,7 @@ export function HomeView({
   onNavigateTab,
   onSelectActivity,
 }: HomeViewProps) {
-  const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    loadLightRoutes(season.year, false, season.routesFallback).then((routes) => {
-      if (active) setLightRoutes(routes);
-    });
-    return () => {
-      active = false;
-    };
-  }, [season.year, season.routesFallback, refreshNonce]);
+  const { routes: lightRoutes, routeIndex } = useLightRoutes(season, refreshNonce);
 
   const summary = useMemo(
     () => computeHomePersonalSummary(yearActivities, me, todayStr, season),
@@ -215,9 +205,9 @@ export function HomeView({
     if (!summary) return [];
     return summary.recentActivities.map((act) => ({
       activity: act,
-      route: lightRoutes ? matchActivityToRoute(act, lightRoutes) : null,
+      route: lightRoutes ? matchActivityFromIndex(act, routeIndex) : null,
     }));
-  }, [summary, lightRoutes]);
+  }, [summary, lightRoutes, routeIndex]);
 
   const fallbackMappedRoutes = useMemo(() => {
     if (!lightRoutes) return [];

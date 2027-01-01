@@ -181,3 +181,32 @@ export function matchActivityToRoute(
 
   return best;
 }
+
+export type RouteIndex = Map<string, LightRouteActivity[]>;
+
+/**
+ * Bucket routes by athlete and date for fast matching across large activity lists.
+ */
+export function buildRouteIndex(routes: LightRouteActivity[] | null): RouteIndex {
+  const map: RouteIndex = new Map();
+  if (!routes) return map;
+  for (const rt of routes) {
+    const key = `${rt.name}|${rt.dateStr}`;
+    let list = map.get(key);
+    if (!list) {
+      list = [];
+      map.set(key, list);
+    }
+    list.push(rt);
+  }
+  return map;
+}
+
+export function matchActivityFromIndex(
+  act: Activity,
+  index: RouteIndex,
+): LightRouteActivity | null {
+  const bucket = index.get(`${act.name}|${act.dateStr}`);
+  if (!bucket) return null;
+  return matchActivityToRoute(act, bucket);
+}

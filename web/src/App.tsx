@@ -597,6 +597,7 @@ export function App() {
         season={drawerSeason}
         todayStr={todayStr}
         isDark={isDark}
+        refreshNonce={refreshNonce}
         onClose={() => setDrawerAthlete(null)}
         onOpenCard={handleOpenCard}
         onCompare={handleOpenMatchup}

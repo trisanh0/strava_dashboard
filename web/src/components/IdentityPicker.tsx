@@ -1,8 +1,9 @@
-import { useEffect } from "react";
 import { Check, User, X } from "lucide-react";
 import type { RosterMember } from "../lib/metrics";
 import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
+import { useDialogLock } from "../lib/useDialogLock";
 import { AthleteAvatar } from "./AthleteAvatar";
+import { BrandMark } from "./ui";
 
 interface IdentityPickerProps {
   mode: "splash" | "switcher";
@@ -25,29 +26,10 @@ export function IdentityPicker({
   onSelectGuest,
   onClose,
 }: IdentityPickerProps) {
-  const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
-  const logoColorB = season.teams[1]
-    ? getTeamColor(season.teams[1].id, isDark, season)
-    : season.teams.length === 1
-      ? isDark
-        ? "#a1a1aa"
-        : "#71717a"
-      : "#3b82f6";
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (mode === "switcher" && onClose) onClose();
-        else if (mode === "splash") onSelectGuest();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [mode, onClose, onSelectGuest]);
+  useDialogLock(true, () => {
+    if (mode === "switcher" && onClose) onClose();
+    else if (mode === "splash") onSelectGuest();
+  });
 
   const isGuestActive = currentIdentity === "__guest__";
 
@@ -80,20 +62,7 @@ export function IdentityPicker({
           {/* Header */}
           <div className="flex flex-col items-center text-center">
             <div className="flex items-center gap-2 whitespace-nowrap">
-              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                <path
-                  d="M3.5 14.5L9 5.5"
-                  stroke={logoColorA}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M11 14.5L16.5 5.5"
-                  stroke={logoColorB}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-              </svg>
+              <BrandMark season={season} isDark={isDark} size={20} />
               <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
                 Sleep Comp Fitness Comp
               </span>

@@ -1,7 +1,7 @@
-import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { type SeasonConfig, isTeamSeason } from "../lib/seasons";
+import { useDialogLock } from "../lib/useDialogLock";
 
 interface MapHelpModalProps {
   open: boolean;
@@ -13,19 +13,7 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
   const hasTeams = isTeamSeason(season);
   const teamALabel = season.teams[0]?.label ?? "Team A";
   const teamBLabel = season.teams[1]?.label ?? "Team B";
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, onClose]);
+  useDialogLock(open, onClose);
 
   if (!open || typeof document === "undefined") return null;
 

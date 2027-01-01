@@ -83,10 +83,6 @@ export function getSeason(year: number): SeasonConfig {
   return SEASONS_BY_YEAR[year] ?? SEASONS_BY_YEAR[DEFAULT_SEASON_YEAR];
 }
 
-export function getSeasonTeamIds(season: SeasonConfig): string[] {
-  return season.teams.map((t) => t.id);
-}
-
 export function isTeamSeason(season: SeasonConfig): boolean {
   return season.teams.length >= 2;
 }

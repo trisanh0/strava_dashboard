@@ -4,6 +4,7 @@ import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
 import { MapHelpModal } from "../components/MapHelpModal";
 import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EmptyState, SegmentedControl } from "../components/ui";
+import { MAP_STYLES } from "../lib/constants";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
 import {
@@ -275,9 +276,7 @@ export function TerritoryView({
   const heatmapCoreColor = isDark ? "#fb7185" : "#e11d48";
   const hoverStroke = isDark ? "#fafafa" : "#09090b";
 
-  const styleUrl = isDark
-    ? "https://tiles.openfreemap.org/styles/dark"
-    : "https://tiles.openfreemap.org/styles/positron";
+  const styleUrl = isDark ? MAP_STYLES.dark : MAP_STYLES.light;
 
   const canMountMap = !loading && !error && Boolean(dataset) && Boolean(state);
 

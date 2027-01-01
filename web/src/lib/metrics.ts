@@ -8,21 +8,6 @@ import {
 import { type Activity, addDays, daysBetween, getIsoWeekday } from "./data";
 import type { SeasonConfig } from "./seasons";
 
-export interface FilterState {
-  startDate: string;
-  endDate: string;
-  preset: string;
-  teams: string[];
-  types: string[];
-  names: string[];
-}
-
-export interface FilteredScopes {
-  filtered: Activity[];
-  history: Activity[];
-  athleteScope: Activity[];
-}
-
 export function formatEffort(val: number, decimals = 1): string {
   return val.toLocaleString("en-US", {
     minimumFractionDigits: decimals,
@@ -55,28 +40,6 @@ export function formatDateDisplay(dateStr: string): string {
   const [y, m, d] = dateStr.split("-").map(Number);
   if (!y || !m || !d) return dateStr;
   return `${formatMonthShort(m)} ${d}, ${y}`;
-}
-
-export function applyFilters(activities: Activity[], filters: FilterState): FilteredScopes {
-  const teamSet = new Set(filters.teams);
-  const typeSet = new Set(filters.types);
-  const nameSet = new Set(filters.names);
-
-  const filtered: Activity[] = [];
-  const history: Activity[] = [];
-  const athleteScope: Activity[] = [];
-
-  for (const a of activities) {
-    const inDate = a.dateStr >= filters.startDate && a.dateStr <= filters.endDate;
-    const inType = typeSet.has(a.type);
-    const inCat = teamSet.has(a.team) && inType && nameSet.has(a.name);
-
-    if (inCat) history.push(a);
-    if (inDate && inType) athleteScope.push(a);
-    if (inDate && inCat) filtered.push(a);
-  }
-
-  return { filtered, history, athleteScope };
 }
 
 export interface JourneyMilestones {
@@ -777,197 +740,6 @@ export function runMonteCarloWinProb(
   };
 }
 
-export interface MonthlyWinnerRow {
-  month: string;
-  monthLabel: string;
-  winner: string;
-  team: string;
-  effort: number;
-}
-
-export function getMonthlyWinnerHistory(
-  acts: Activity[],
-  mode: "team" | "athlete",
-): MonthlyWinnerRow[] {
-  const byMonth = new Map<string, Map<string, { effort: number; team: string }>>();
-  for (const a of acts) {
-    let mm = byMonth.get(a.month);
-    if (!mm) {
-      mm = new Map();
-      byMonth.set(a.month, mm);
-    }
-    const key = mode === "team" ? a.team : a.name;
-    const prev = mm.get(key);
-    mm.set(key, { effort: (prev?.effort ?? 0) + a.effort, team: a.team });
-  }
-
-  const rows: MonthlyWinnerRow[] = [];
-  for (const month of Array.from(byMonth.keys()).sort().reverse()) {
-    const entries = Array.from(byMonth.get(month)!.entries()).sort((a, b) => b[1].effort - a[1].effort);
-    if (entries.length === 0) continue;
-    const [winner, data] = entries[0];
-    const [y, m] = month.split("-").map(Number);
-    rows.push({
-      month,
-      monthLabel: `${formatMonthShort(m)} ${y}`,
-      winner,
-      team: data.team,
-      effort: data.effort,
-    });
-  }
-  return rows;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Broadcast overhaul analytics                                               */
-/* -------------------------------------------------------------------------- */
-
-export interface TeamLeadSeries {
-  dates: string[];
-  teamIds: string[];
-  teamCum: Record<string, number[]>;
-  /** teamCum[teamA] - teamCum[teamB] (positive = teamA ahead, negative = teamB ahead) */
-  diff: number[];
-  peakLeadByTeam: Record<string, { dateStr: string; margin: number } | null>;
-  /** Last date the cumulative lead switched to the eventual leader */
-  crossoverDate: string | null;
-}
-
-export function computeTeamLeadSeries(yearActs: Activity[], season: SeasonConfig): TeamLeadSeries {
-  const teamIds = season.teams.map((t) => t.id);
-  const teamA = teamIds[0] ?? "";
-  const teamB = teamIds[1] ?? "";
-  const emptyCum: Record<string, number[]> = {};
-  const emptyPeaks: Record<string, { dateStr: string; margin: number } | null> = {};
-  for (const tid of teamIds) {
-    emptyCum[tid] = [];
-    emptyPeaks[tid] = null;
-  }
-
-  if (yearActs.length === 0) {
-    return {
-      dates: [],
-      teamIds,
-      teamCum: emptyCum,
-      diff: [],
-      peakLeadByTeam: emptyPeaks,
-      crossoverDate: null,
-    };
-  }
-
-  let start = yearActs[0].dateStr;
-  let end = yearActs[0].dateStr;
-  const dailyByTeam: Record<string, Map<string, number>> = {};
-  for (const tid of teamIds) dailyByTeam[tid] = new Map<string, number>();
-
-  for (const a of yearActs) {
-    if (a.dateStr < start) start = a.dateStr;
-    if (a.dateStr > end) end = a.dateStr;
-    const dm = dailyByTeam[a.team];
-    if (dm) dm.set(a.dateStr, (dm.get(a.dateStr) ?? 0) + a.effort);
-  }
-
-  const dates: string[] = [];
-  const teamCum: Record<string, number[]> = emptyCum;
-  const runningByTeam: Record<string, number> = {};
-  for (const tid of teamIds) runningByTeam[tid] = 0;
-  const diff: number[] = [];
-  const peakLeadByTeam: Record<string, { dateStr: string; margin: number } | null> = emptyPeaks;
-
-  const totalDays = Math.min(400, daysBetween(start, end));
-  for (let i = 0; i <= totalDays; i++) {
-    const d = addDays(start, i);
-    dates.push(d);
-    for (const tid of teamIds) {
-      runningByTeam[tid] = (runningByTeam[tid] ?? 0) + (dailyByTeam[tid]?.get(d) ?? 0);
-      teamCum[tid].push(Number(runningByTeam[tid].toFixed(2)));
-    }
-    const aRun = runningByTeam[teamA] ?? 0;
-    const bRun = runningByTeam[teamB] ?? 0;
-    const delta = aRun - bRun;
-    diff.push(Number(delta.toFixed(2)));
-
-    if (teamA && delta > 0 && (!peakLeadByTeam[teamA] || delta > peakLeadByTeam[teamA]!.margin)) {
-      peakLeadByTeam[teamA] = { dateStr: d, margin: delta };
-    }
-    if (teamB && delta < 0 && (!peakLeadByTeam[teamB] || Math.abs(delta) > peakLeadByTeam[teamB]!.margin)) {
-      peakLeadByTeam[teamB] = { dateStr: d, margin: Math.abs(delta) };
-    }
-  }
-
-  const finalDiff = diff[diff.length - 1] ?? 0;
-  let crossoverDate: string | null = null;
-  if (Math.abs(finalDiff) > 0.05) {
-    const finalSign = finalDiff > 0 ? 1 : -1;
-    for (let i = diff.length - 1; i >= 1; i--) {
-      if (diff[i] * finalSign >= 0 && diff[i - 1] * finalSign < 0) {
-        crossoverDate = dates[i];
-        break;
-      }
-    }
-  }
-
-  return { dates, teamIds, teamCum, diff, peakLeadByTeam, crossoverDate };
-}
-
-export interface AthleteSparkRow extends AthleteStanding {
-  sparkline: number[];
-}
-
-export interface StandingsSnapshot {
-  teamStandings: TeamStanding[];
-  athleteStandings: AthleteSparkRow[];
-  monthWins: Record<string, number>;
-  totals: { distanceKm: number; timeMin: number; elevationM: number; sessions: number };
-}
-
-export function computeStandingsUpToMonth(
-  yearActs: Activity[],
-  maxMonthNum: number,
-  year: number,
-): StandingsSnapshot {
-  const scoped = yearActs.filter((a) => a.monthNum <= maxMonthNum);
-  const teamStandings = computeTeamStandings(scoped);
-  const baseAthletes = computeStandings(scoped);
-
-  const byAthleteMonth = new Map<string, number[]>();
-  let distanceKm = 0;
-  let timeMin = 0;
-  let elevationM = 0;
-
-  for (const a of scoped) {
-    distanceKm += a.distanceKm;
-    timeMin += a.timeMin;
-    elevationM += a.elevationM;
-    let arr = byAthleteMonth.get(a.name);
-    if (!arr) {
-      arr = new Array<number>(12).fill(0);
-      byAthleteMonth.set(a.name, arr);
-    }
-    arr[a.monthNum - 1] += a.effort;
-  }
-
-  const athleteStandings: AthleteSparkRow[] = baseAthletes.map((row) => ({
-    ...row,
-    sparkline: (byAthleteMonth.get(row.name) ?? new Array<number>(12).fill(0)).slice(0, maxMonthNum),
-  }));
-
-  const monthResults = computeMonthlyTeamResults(scoped, year);
-  const monthWins: Record<string, number> = {};
-  for (const m of monthResults) {
-    if (m.monthNum <= maxMonthNum && m.winner) {
-      monthWins[m.winner] = (monthWins[m.winner] ?? 0) + 1;
-    }
-  }
-
-  return {
-    teamStandings,
-    athleteStandings,
-    monthWins,
-    totals: { distanceKm, timeMin, elevationM, sessions: scoped.length },
-  };
-}
-
 export interface SeasonRecords {
   biggestSession: Activity | null;
   longestNonRun: Activity | null;
@@ -1077,30 +849,6 @@ export function computeMonthDetail(yearActs: Activity[], monthNum: number): Mont
     totalSessions: acts.length,
     totalKm,
   };
-}
-
-export interface WeekdayStat {
-  day: string;
-  shortDay: string;
-  effort: number;
-  sessions: number;
-}
-
-export function computeWeekdayDistribution(acts: Activity[]): WeekdayStat[] {
-  const short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const stats = DAYS_OF_WEEK.map((day, idx) => ({
-    day,
-    shortDay: short[idx],
-    effort: 0,
-    sessions: 0,
-  }));
-  for (const a of acts) {
-    if (a.weekday >= 0 && a.weekday < 7) {
-      stats[a.weekday].effort += a.effort;
-      stats[a.weekday].sessions += 1;
-    }
-  }
-  return stats;
 }
 
 export interface H2HSportComparison {

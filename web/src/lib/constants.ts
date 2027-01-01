@@ -4,6 +4,11 @@ export const N_SIMULATIONS = 10000;
 
 export const AUCKLAND_COORDS = { lat: -36.8485, lon: 174.7633 } as const;
 
+export const MAP_STYLES = {
+  dark: "https://tiles.openfreemap.org/styles/dark",
+  light: "https://tiles.openfreemap.org/styles/positron",
+} as const;
+
 export const ATHLETE_PALETTE: string[] = [
   "#38BDF8",
   "#F97316",

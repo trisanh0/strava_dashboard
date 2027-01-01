@@ -1,5 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { type SeasonConfig, getTeamColor } from "../lib/seasons";
+
+export function BrandMark({
+  season,
+  isDark,
+  size = 16,
+}: {
+  season: SeasonConfig;
+  isDark: boolean;
+  size?: number;
+}) {
+  const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
+  const logoColorB = season.teams[1]
+    ? getTeamColor(season.teams[1].id, isDark, season)
+    : season.teams.length === 1
+      ? isDark
+        ? "#a1a1aa"
+        : "#71717a"
+      : "#3b82f6";
+
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
+      <path d="M3 15L9 5" stroke={logoColorA} strokeWidth="3.4" />
+      <path d="M11 15L17 5" stroke={logoColorB} strokeWidth="3.4" />
+    </svg>
+  );
+}
 
 export function Select({
   value,
