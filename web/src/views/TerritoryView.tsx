@@ -1154,8 +1154,15 @@ export function TerritoryView({
   const aPct = (teamAHexes / totalControlled) * 100;
   const cPct = (totals.contestedHexes / totalControlled) * 100;
   const bPct = (teamBHexes / totalControlled) * 100;
+  const isTerritoryMode = effectiveMode === "turf_visits" || effectiveMode === "turf_koth";
   const maxExplorerMetric = Math.max(
-    ...explorers.map((e) => (effectiveMode === "heatmap" ? e.activitiesCount : e.uniqueHexes)),
+    ...explorers.map((e) =>
+      effectiveMode === "heatmap"
+        ? e.activitiesCount
+        : effectiveMode === "fog"
+          ? e.areaKm2
+          : e.uniqueHexes,
+    ),
     1,
   );
 
@@ -1617,7 +1624,12 @@ export function TerritoryView({
           <div className="divide-y divide-[var(--border)]">
             {explorers.map((exp, idx) => {
               const color = getTeamColor(exp.team, isDark, season);
-              const primaryValue = effectiveMode === "heatmap" ? exp.activitiesCount : exp.uniqueHexes;
+              const primaryValue =
+                effectiveMode === "heatmap"
+                  ? exp.activitiesCount
+                  : effectiveMode === "fog"
+                    ? exp.areaKm2
+                    : exp.uniqueHexes;
               const pct = Math.max(3, (primaryValue / maxExplorerMetric) * 100);
               const active = filterAthlete === exp.name;
               return (
@@ -1674,7 +1686,16 @@ export function TerritoryView({
                             {exp.activitiesCount} routes
                           </div>
                           <div className="text-[10.5px] text-[var(--text-subtle)]">
-                            {exp.distanceKm.toFixed(0)} km · {exp.uniqueHexes} hexes
+                            {exp.distanceKm.toFixed(0)} km
+                          </div>
+                        </>
+                      ) : effectiveMode === "fog" ? (
+                        <>
+                          <div className="text-[13px] font-bold text-[var(--text)]">
+                            {exp.areaKm2.toFixed(1)} km²
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-subtle)]">
+                            {exp.distanceKm.toFixed(0)} km · {exp.activitiesCount} routes
                           </div>
                         </>
                       ) : (
@@ -1772,12 +1793,14 @@ export function TerritoryView({
                       </div>
                     </div>
                   </div>
-                  <div className="shrink-0 text-right text-[11px] tabular-nums">
-                    <div className="font-bold text-[var(--text)]">+{ev.newHexes} new</div>
-                    {ev.flippedHexes > 0 && (
-                      <div className="text-[var(--text-muted)]">{ev.flippedHexes} flipped</div>
-                    )}
-                  </div>
+                  {isTerritoryMode && (
+                    <div className="shrink-0 text-right text-[11px] tabular-nums">
+                      <div className="font-bold text-[var(--text)]">+{ev.newHexes} new</div>
+                      {ev.flippedHexes > 0 && (
+                        <div className="text-[var(--text-muted)]">{ev.flippedHexes} flipped</div>
+                      )}
+                    </div>
+                  )}
                 </button>
               );
             })}
