@@ -1,6 +1,18 @@
 import type { ReactNode } from "react";
-import { ChevronDown, Moon, PartyPopper, RefreshCw, Sun, User } from "lucide-react";
+import {
+  Activity as ActivityIcon,
+  Home,
+  LayoutDashboard,
+  Map as MapIcon,
+  Moon,
+  PartyPopper,
+  RefreshCw,
+  Sun,
+  Swords,
+  User,
+} from "lucide-react";
 import { REVIEW_SEASON_YEAR, type SeasonConfig, getTeamColor } from "../lib/seasons";
+import { AthleteAvatar } from "./AthleteAvatar";
 
 export type TabId = "home" | "season" | "replay" | "matchups" | "territory" | "log";
 
@@ -12,6 +24,14 @@ export const TABS: Array<{ id: TabId; label: string; shortLabel: string }> = [
   { id: "log", label: "Activities", shortLabel: "Log" },
   { id: "replay", label: `${REVIEW_SEASON_YEAR} in Review`, shortLabel: String(REVIEW_SEASON_YEAR) },
 ];
+
+const MOBILE_ICONS: Partial<Record<TabId, typeof Home>> = {
+  home: Home,
+  season: LayoutDashboard,
+  territory: MapIcon,
+  matchups: Swords,
+  log: ActivityIcon,
+};
 
 interface AppShellProps {
   season: SeasonConfig;
@@ -27,6 +47,9 @@ interface AppShellProps {
   onRefresh: () => void;
   refreshing: boolean;
   dataSource: "live" | "cache" | "snapshot";
+  goalPct?: number;
+  devYears?: number[];
+  onSelectDevYear?: (year: number) => void;
   children: ReactNode;
 }
 
@@ -44,179 +67,214 @@ export function AppShell({
   onRefresh,
   refreshing,
   dataSource,
+  goalPct = 0,
+  devYears,
+  onSelectDevYear,
   children,
 }: AppShellProps) {
   const sourceLabel =
     dataSource === "live" ? "Live" : dataSource === "cache" ? "Cached" : "Snapshot";
   const visibleTabs = me ? TABS : TABS.filter((t) => t.id !== "home");
-  const myTeamColor = myTeam ? getTeamColor(myTeam, isDark, season) : null;
+  const mobileBottomTabs = visibleTabs.filter((t) => t.id !== "replay");
+  const myTeamColor = myTeam ? getTeamColor(myTeam, isDark, season) : "#71717a";
   const logoColorA = season.teams[0] ? getTeamColor(season.teams[0].id, isDark, season) : "#f97316";
   const logoColorB = season.teams[1]
     ? getTeamColor(season.teams[1].id, isDark, season)
     : season.teams.length === 1
       ? isDark
-        ? "#94a3b8"
-        : "#64748b"
+        ? "#a1a1aa"
+        : "#71717a"
       : "#3b82f6";
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]">
-        <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:gap-2">
-            <button
-              type="button"
-              onClick={() => onSelectTab(me ? "home" : "season")}
-              className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
-            >
-              <svg width="18" height="18" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
-                <path
-                  d="M3.5 14.5L9 5.5"
-                  stroke={logoColorA}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M11 14.5L16.5 5.5"
-                  stroke={logoColorB}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span className="flex flex-col text-[11.5px] font-semibold leading-[1.1] tracking-tight text-[var(--text)] sm:flex-row sm:items-center sm:gap-1 sm:text-sm sm:leading-normal">
-                <span>Sleep Comp</span>
-                <span>Fitness Comp</span>
-              </span>
-            </button>
-            <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
-              {season.year}
-            </span>
+      {/* Slim 48px sticky top bar */}
+      <header className="sticky top-0 z-40 h-12 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-full max-w-[1240px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => onSelectTab(me ? "home" : "season")}
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
+              >
+                <svg width="16" height="16" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
+                  <path d="M3 15L9 5" stroke={logoColorA} strokeWidth="3.4" />
+                  <path d="M11 15L17 5" stroke={logoColorB} strokeWidth="3.4" />
+                </svg>
+                <span className="text-[13.5px] font-bold tracking-tight text-[var(--text)]">
+                  Sleep Comp
+                </span>
+              </button>
+              {devYears && devYears.length > 1 && onSelectDevYear ? (
+                <div
+                  className="inline-flex overflow-hidden rounded-[3px] border border-[var(--border)] bg-[var(--bg)]"
+                  title="Dev season sample switcher"
+                >
+                  {devYears.map((yr, i) => {
+                    const active = season.year === yr;
+                    return (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => onSelectDevYear(yr)}
+                        className={`px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums transition-colors ${
+                          i > 0 ? "border-l border-[var(--border)]" : ""
+                        } ${
+                          active
+                            ? "bg-[var(--text)] text-[var(--bg)]"
+                            : "text-[var(--text-subtle)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        {yr}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="text-xs font-medium tabular-nums text-[var(--text-subtle)]">
+                  {season.year}
+                </span>
+              )}
+            </div>
+
+            {/* Desktop inline tabs */}
+            <nav aria-label="Primary navigation" className="hidden items-center gap-1 lg:flex">
+              {visibleTabs.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => onSelectTab(tab.id)}
+                    className={`shrink-0 whitespace-nowrap rounded-[3px] px-2.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      active
+                        ? "bg-[var(--text)] text-[var(--bg)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          <nav
-            aria-label="Primary navigation"
-            className="hidden items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 lg:flex"
-          >
-            {visibleTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onSelectTab(tab.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors xl:px-3.5 ${
-                    active
-                      ? "bg-[var(--surface-subtle)] text-[var(--text)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <span
-              className="hidden items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)] xl:inline-flex"
-              title={`Data source: ${sourceLabel}`}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* Mobile-only Review shortcut */}
+            <button
+              type="button"
+              onClick={() => onSelectTab("replay")}
+              title={`${REVIEW_SEASON_YEAR} in Review`}
+              aria-label={`${REVIEW_SEASON_YEAR} in Review`}
+              className={`inline-flex h-8 items-center rounded-[3px] border px-2 text-[11px] font-semibold transition-colors lg:hidden ${
+                activeTab === "replay"
+                  ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                  : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              }`}
             >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  dataSource === "live"
-                    ? "bg-emerald-500"
-                    : dataSource === "cache"
-                      ? "bg-sky-500"
-                      : "bg-slate-400"
-                }`}
-              />
-              {sourceLabel}
-            </span>
+              Recap
+            </button>
 
+            {/* Athlete profile picker */}
             <button
               type="button"
               onClick={onOpenIdentityPicker}
-              title={me ? `Signed in as ${me}. Click to switch profile.` : "Browsing as Guest. Click to choose profile."}
+              title={
+                me
+                  ? `Signed in as ${me}. Click to switch profile.`
+                  : "Browsing as Guest. Click to choose profile."
+              }
               aria-label={me ? `Switch profile (current: ${me})` : "Choose profile (current: Guest)"}
-              className="inline-flex h-8 max-w-[116px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] sm:max-w-[144px] sm:px-2.5"
+              className="inline-flex h-8 max-w-[132px] items-center gap-1.5 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-1 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] sm:px-1.5"
             >
-              {me && myTeamColor ? (
+              {me ? (
                 <>
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: myTeamColor }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{me}</span>
+                  <AthleteAvatar name={me} color={myTeamColor} size="xs" />
+                  <span className="hidden truncate sm:inline">{me}</span>
                 </>
               ) : (
                 <>
                   <User className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                  <span className="truncate text-[var(--text-muted)]">Guest</span>
+                  <span className="hidden truncate text-[var(--text-muted)] sm:inline">Guest</span>
                 </>
               )}
-              <ChevronDown className="hidden h-3 w-3 shrink-0 text-[var(--text-subtle)] sm:block" />
             </button>
+
             <button
               type="button"
               onClick={onToggleConfetti}
               aria-pressed={confettiEnabled}
               title={confettiEnabled ? "Disable confetti" : "Enable confetti"}
               aria-label={confettiEnabled ? "Disable confetti" : "Enable confetti"}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+              className={`hidden h-8 w-8 items-center justify-center rounded-[3px] border transition-colors sm:inline-flex ${
                 confettiEnabled
                   ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-subtle)] opacity-70 hover:border-[var(--border-strong)] hover:text-[var(--text)] hover:opacity-100"
+                  : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-subtle)] opacity-70 hover:border-[var(--border-strong)] hover:text-[var(--text)] hover:opacity-100"
               }`}
             >
               <PartyPopper className="h-3.5 w-3.5" />
             </button>
+
             <button
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
               title={`Refresh data (${sourceLabel})`}
               aria-label="Refresh data"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             </button>
+
             <button
               type="button"
               onClick={onToggleTheme}
               title={isDark ? "Switch to light mode" : "Switch to dark mode"}
               aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
             >
               {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile & mid-width navigation strip */}
-        <div className={`grid border-t border-[var(--border)] lg:hidden ${me ? "grid-cols-6" : "grid-cols-5"}`}>
-          {visibleTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSelectTab(tab.id)}
-                className={`truncate whitespace-nowrap px-1 py-2 text-center text-[10.5px] font-medium transition-colors sm:text-xs ${
-                  active
-                    ? "border-b-2 border-[var(--text)] text-[var(--text)]"
-                    : "border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                <span className="sm:hidden">{tab.shortLabel}</span>
-                <span className="hidden sm:inline">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Embedded 1.5px group distance goal hairline */}
+        <div
+          className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-[var(--text)] transition-[width] duration-300"
+          style={{ width: `${Math.max(0, Math.min(100, goalPct))}%` }}
+          aria-hidden="true"
+        />
       </header>
 
-      <main className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+      <main className="mx-auto max-w-[1240px] pb-20 lg:px-4 lg:pb-10">{children}</main>
+
+      {/* Mobile thumb-friendly bottom tab bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className={`fixed inset-x-0 bottom-0 z-40 grid h-14 border-t border-[var(--border)] bg-[var(--surface)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden ${
+          mobileBottomTabs.length === 5 ? "grid-cols-5" : "grid-cols-4"
+        }`}
+      >
+        {mobileBottomTabs.map((tab) => {
+          const active = activeTab === tab.id;
+          const Icon = MOBILE_ICONS[tab.id] ?? LayoutDashboard;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onSelectTab(tab.id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                active ? "text-[var(--text)]" : "text-[var(--text-subtle)]"
+              }`}
+            >
+              {active && <span className="absolute inset-x-4 top-0 h-[2px] bg-[var(--text)]" />}
+              <Icon className="h-4 w-4" strokeWidth={active ? 2.4 : 1.8} />
+              <span>{tab.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

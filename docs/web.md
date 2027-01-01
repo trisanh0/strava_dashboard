@@ -22,7 +22,12 @@ Reference for editing, running, and verifying `web/` and `wrangler.jsonc`.
 
 ## Visual & Copy Conventions
 
-- **Copy**: Use plain, concrete wording directly from metrics. Keep UI text emoji-free and skip filler subtitles, badges, or editorial framing.
+- **Design system ("Sharp Athletic")**:
+  - **Fonts**: Strictly 2 fonts (`web/index.html`, `web/src/index.css`) — `Plus Jakarta Sans` for all UI, charts (`EChart`), headings, tables, and tabular numbers (`.tabular-nums`); `Barlow Condensed` (`.font-display`) strictly for oversized hero scores and major headline KPI numerals (`>= 28px`). Do not use `Inter`, `JetBrains Mono`, or uppercase monospace eyebrows.
+  - **Surfaces & radii**: Subtle off-white light canvas (`#f8f8f9`) and true neutral obsidian dark mode (`#0a0a0c`) with hairline-divided workspace containers (`border-b border-[var(--border)] bg-[var(--surface)] lg:border-x`) and no nested rounded cards-in-cards. Sharp radii: `rounded-[3px]` for controls/buttons/inputs, `rounded-[4px]` for standalone cards/modals/dropdowns, `rounded-[2px]` for map frames, and `rounded-full` only for avatars and small indicator dots.
+  - **Navigation**: Slim `48px` sticky top bar with an embedded `1.5px` group-distance-goal hairline (`AppShell.tsx`). Desktop renders inline tabs with inverted active state (`bg-[var(--text)] text-[var(--bg)]`); mobile (`< lg`) renders a fixed bottom tab bar (`Home`, `Overview`, `Map`, `H2H`, `Log`) with the Year in Review shortcut in the top bar.
+  - **Profile pictures**: `<AthleteAvatar />` bundles images from `web/src/assets/avatars/<slug>.{webp,png,jpg,jpeg,avif}` (lowercase hyphenated athlete name) via Vite `import.meta.glob`, with zero 404s when absent and automatic fallback to bold initials on team color. Everyone sees the same configured photos.
+  - **Copy**: Use plain, concrete wording directly from metrics. Keep UI text emoji-free and skip filler subtitles (e.g., omit `"Total logged"`, `"Vertical gain"`, `"12 athletes"`; include subtext only when informative like `"84.1% of 10k goal"`). Format elevation with a leading `+`.
 - **Colors & numerals**: Reserve team colors (from `seasons.json` via `web/src/lib/seasons.ts`) strictly for team identity; use `ATHLETE_PALETTE` or neutral accents for non-team encodings and show team identity once per card or row. Apply `tabular-nums` to aligned metrics.
 
 ## Multi-Season Config (`seasons.json`)

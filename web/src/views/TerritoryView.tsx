@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import { ArrowUpRight, HelpCircle, LocateFixed, X } from "lucide-react";
 import { MapHelpModal } from "../components/MapHelpModal";
-import { Card, EmptyState, SegmentedControl } from "../components/ui";
+import { AthleteAvatar } from "../components/AthleteAvatar";
+import { EmptyState, SegmentedControl } from "../components/ui";
 import { formatDateDisplay, formatEffort } from "../lib/metrics";
+import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
 import {
   type SeasonConfig,
   getTeamColor,
@@ -31,6 +33,8 @@ interface TerritoryViewProps {
   myTeam?: string | null;
   refreshNonce?: number;
   onOpenAthlete: (athlete: string) => void;
+  highlightRoute?: LightRouteActivity | null;
+  onClearHighlightRoute?: () => void;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -86,6 +90,8 @@ export function TerritoryView({
   myTeam = null,
   refreshNonce = 0,
   onOpenAthlete,
+  highlightRoute = null,
+  onClearHighlightRoute,
 }: TerritoryViewProps) {
   const [dataset, setDataset] = useState<TerritoryDataset | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,7 +99,7 @@ export function TerritoryView({
 
   const hasTeams = isTeamSeason(season);
   const [viewMode, setViewMode] = useState<MapViewMode>(() =>
-    isTeamSeason(season) ? "territory" : "heatmap",
+    highlightRoute ? "heatmap" : isTeamSeason(season) ? "territory" : "heatmap",
   );
   const [territoryRule, setTerritoryRule] = useState<TerritoryRule>("turf_visits");
   const [selectedMonth, setSelectedMonth] = useState<string | "all" | null>(null);
@@ -125,7 +131,10 @@ export function TerritoryView({
     setFilterTeam(null);
   }, [me, myTeam]);
 
+  const prevSeasonRef = useRef(season.year);
   useEffect(() => {
+    if (prevSeasonRef.current === season.year) return;
+    prevSeasonRef.current = season.year;
     setViewMode(hasTeams ? "territory" : "heatmap");
     setSelectedMonth(null);
     setFilterAthlete(null);
@@ -137,6 +146,15 @@ export function TerritoryView({
     !hasTeams && viewMode === "territory" ? "heatmap" : viewMode;
   const routeScope: number | "all" =
     resolvedViewMode === "territory" && hasTeams ? season.year : "all";
+
+  // Auto-switch to Heatmap when jumping here with a highlighted route from ActivityDetailModal
+  useEffect(() => {
+    if (highlightRoute) {
+      setViewMode("heatmap");
+      setFilterAthlete(null);
+      setFilterTeam(null);
+    }
+  }, [highlightRoute]);
 
   useEffect(() => {
     initialFitDoneRef.current = false;
@@ -226,11 +244,11 @@ export function TerritoryView({
   const teamBId = teamB?.id ?? "";
   const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
-  const contestedColor = isDark ? "#64748b" : "#475569";
+  const contestedColor = isDark ? "#71717a" : "#52525b";
   const fogEdgeColor = isDark ? "#38bdf8" : "#0284c7";
-  const heatmapGlowColor = "#f97316";
-  const heatmapCoreColor = isDark ? "#fb923c" : "#ea580c";
-  const hoverStroke = isDark ? "#f8fafc" : "#0f172a";
+  const heatmapGlowColor = "#f43f5e";
+  const heatmapCoreColor = isDark ? "#fb7185" : "#e11d48";
+  const hoverStroke = isDark ? "#fafafa" : "#09090b";
 
   const styleUrl = isDark
     ? "https://tiles.openfreemap.org/styles/dark"
@@ -431,10 +449,14 @@ export function TerritoryView({
         type: "geojson",
         data: EMPTY_FC,
       });
+      map.addSource("highlighted-route", {
+        type: "geojson",
+        data: EMPTY_FC,
+      });
 
       const contestedRamp: [string, string, string, string] = isDark
-        ? ["#334155", "#475569", "#64748b", "#94a3b8"]
-        : ["#cbd5e1", "#94a3b8", "#64748b", "#334155"];
+        ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
+        : ["#d4d4d8", "#a1a1aa", "#71717a", "#3f3f46"];
 
       const ownerColorExpr = buildOwnerColorExpression(season, isDark, contestedRamp, fogEdgeColor);
 
@@ -484,10 +506,8 @@ export function TerritoryView({
           "line-blur": 2.5,
           "line-opacity": [
             "case",
-            ["get", "isFilteredOut"],
-            0.01,
             ["get", "isFocused"],
-            isDark ? 0.2 : 0.14,
+            isDark ? 0.22 : 0.16,
             isDark ? 0.065 : 0.05,
           ],
         },
@@ -507,12 +527,58 @@ export function TerritoryView({
           "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.85, 15, 1.8],
           "line-opacity": [
             "case",
-            ["get", "isFilteredOut"],
-            0.015,
             ["get", "isFocused"],
-            isDark ? 0.58 : 0.52,
-            isDark ? 0.17 : 0.15,
+            isDark ? 0.64 : 0.56,
+            isDark ? 0.18 : 0.16,
           ],
+        },
+      });
+
+      // Highlighted single route overlay (from ActivityDetailModal)
+      map.addLayer({
+        id: "highlighted-route-glow",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#f43f5e",
+          "line-width": 11,
+          "line-blur": 5,
+          "line-opacity": 0.45,
+        },
+      });
+      map.addLayer({
+        id: "highlighted-route-casing",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": isDark ? "#0a0a0c" : "#ffffff",
+          "line-width": 6.5,
+          "line-opacity": 0.9,
+        },
+      });
+      map.addLayer({
+        id: "highlighted-route-core",
+        type: "line",
+        source: "highlighted-route",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#f43f5e",
+          "line-width": 3.8,
+          "line-opacity": 1,
         },
       });
 
@@ -688,7 +754,7 @@ export function TerritoryView({
     };
     map.triggerRepaint();
 
-    if (!initialFitDoneRef.current && state.primaryBounds) {
+    if (!initialFitDoneRef.current && !highlightRoute && state.primaryBounds) {
       initialFitDoneRef.current = true;
       map.fitBounds(state.primaryBounds, {
         padding: { top: 48, bottom: 44, left: 44, right: 44 },
@@ -696,7 +762,7 @@ export function TerritoryView({
         duration: 0,
       });
     }
-  }, [readyMap, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap]);
+  }, [readyMap, state, effectiveMode, hasRoutes, isDark, filterAthlete, filterTeam, fogBasemap, highlightRoute]);
 
   // Update hex colors when season or theme changes on a mounted map
   useEffect(() => {
@@ -704,8 +770,8 @@ export function TerritoryView({
     if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
     if (!map.getLayer("hex-fill")) return;
     const contestedRamp: [string, string, string, string] = isDark
-      ? ["#334155", "#475569", "#64748b", "#94a3b8"]
-      : ["#cbd5e1", "#94a3b8", "#64748b", "#334155"];
+      ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
+      : ["#d4d4d8", "#a1a1aa", "#71717a", "#3f3f46"];
     map.setPaintProperty(
       "hex-fill",
       "fill-color",
@@ -713,34 +779,175 @@ export function TerritoryView({
     );
   }, [readyMap, season, isDark, fogEdgeColor]);
 
-  // Update Heatmap route palette when theme changes on a mounted map
+  // Update Heatmap route palette when theme or highlight state changes on a mounted map
   useEffect(() => {
     const map = readyMap;
-    if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
-    if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
+    if (!map || map !== mapRef.current) return;
 
-    map.setPaintProperty("routes-glow", "line-color", heatmapGlowColor);
-    map.setPaintProperty("routes-glow", "line-width", ["interpolate", ["linear"], ["zoom"], 10, 2.6, 15, 5.8]);
-    map.setPaintProperty("routes-glow", "line-blur", 2.5);
-    map.setPaintProperty("routes-glow", "line-opacity", [
-      "case",
-      ["get", "isFilteredOut"],
-      0.01,
-      ["get", "isFocused"],
-      isDark ? 0.2 : 0.14,
-      isDark ? 0.065 : 0.05,
-    ]);
-    map.setPaintProperty("routes-core", "line-color", heatmapCoreColor);
-    map.setPaintProperty("routes-core", "line-width", ["interpolate", ["linear"], ["zoom"], 10, 0.85, 15, 1.8]);
-    map.setPaintProperty("routes-core", "line-opacity", [
-      "case",
-      ["get", "isFilteredOut"],
-      0.015,
-      ["get", "isFocused"],
-      isDark ? 0.58 : 0.52,
-      isDark ? 0.17 : 0.15,
-    ]);
-  }, [readyMap, isDark, heatmapGlowColor, heatmapCoreColor]);
+    const apply = () => {
+      if (!map.isStyleLoaded()) return;
+      if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
+
+      map.setPaintProperty("routes-glow", "line-color", heatmapGlowColor);
+      map.setPaintProperty("routes-glow", "line-width", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        10,
+        2.6,
+        15,
+        5.8,
+      ]);
+      map.setPaintProperty("routes-glow", "line-blur", 2.5);
+      map.setPaintProperty(
+        "routes-glow",
+        "line-opacity",
+        highlightRoute
+          ? 0.025
+          : ["case", ["get", "isFocused"], isDark ? 0.22 : 0.16, isDark ? 0.065 : 0.05],
+      );
+      map.setPaintProperty("routes-core", "line-color", heatmapCoreColor);
+      map.setPaintProperty("routes-core", "line-width", [
+        "interpolate",
+        ["linear"],
+        ["zoom"],
+        10,
+        0.85,
+        15,
+        1.8,
+      ]);
+      map.setPaintProperty(
+        "routes-core",
+        "line-opacity",
+        highlightRoute
+          ? 0.09
+          : ["case", ["get", "isFocused"], isDark ? 0.64 : 0.56, isDark ? 0.18 : 0.16],
+      );
+    };
+
+    if (map.isStyleLoaded()) {
+      apply();
+      return;
+    }
+    map.once("idle", apply);
+    return () => {
+      map.off("idle", apply);
+    };
+  }, [readyMap, isDark, heatmapGlowColor, heatmapCoreColor, highlightRoute]);
+
+  const computeRouteBounds = useCallback(
+    (poly: string): [[number, number], [number, number]] | null => {
+      const coords = decodePolyline(poly);
+      if (coords.length < 2) return null;
+      let minLon = Infinity;
+      let maxLon = -Infinity;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      for (const [lon, lat] of coords) {
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+      const MIN_SPAN = 0.004;
+      if (maxLon - minLon < MIN_SPAN) {
+        const mid = (minLon + maxLon) / 2;
+        minLon = mid - MIN_SPAN / 2;
+        maxLon = mid + MIN_SPAN / 2;
+      }
+      if (maxLat - minLat < MIN_SPAN) {
+        const mid = (minLat + maxLat) / 2;
+        minLat = mid - MIN_SPAN / 2;
+        maxLat = mid + MIN_SPAN / 2;
+      }
+      return [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ];
+    },
+    [],
+  );
+
+  // Sync highlighted route from ActivityDetailModal onto dedicated MapLibre layers
+  useEffect(() => {
+    const map = readyMap;
+    if (!map || map !== mapRef.current) return;
+    const src = map.getSource("highlighted-route") as maplibregl.GeoJSONSource | undefined;
+
+    if (!highlightRoute) {
+      src?.setData(EMPTY_FC);
+      const hideLayers = () => {
+        if (!map.isStyleLoaded()) return;
+        if (map.getLayer("highlighted-route-glow")) {
+          map.setLayoutProperty("highlighted-route-glow", "visibility", "none");
+        }
+        if (map.getLayer("highlighted-route-casing")) {
+          map.setLayoutProperty("highlighted-route-casing", "visibility", "none");
+        }
+        if (map.getLayer("highlighted-route-core")) {
+          map.setLayoutProperty("highlighted-route-core", "visibility", "none");
+        }
+      };
+      if (map.isStyleLoaded()) {
+        hideLayers();
+        return;
+      }
+      map.once("idle", hideLayers);
+      return () => {
+        map.off("idle", hideLayers);
+      };
+    }
+
+    const coords = decodePolyline(highlightRoute.poly);
+    if (coords.length < 2) return;
+
+    src?.setData({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates: coords },
+        },
+      ],
+    });
+
+    const color = getTeamColor(highlightRoute.team, isDark, season);
+    const bounds = computeRouteBounds(highlightRoute.poly);
+
+    const applyLayers = () => {
+      if (!map.isStyleLoaded()) return;
+      if (map.getLayer("highlighted-route-glow")) {
+        map.setPaintProperty("highlighted-route-glow", "line-color", color);
+        map.setLayoutProperty("highlighted-route-glow", "visibility", "visible");
+      }
+      if (map.getLayer("highlighted-route-casing")) {
+        map.setPaintProperty("highlighted-route-casing", "line-color", isDark ? "#0a0a0c" : "#ffffff");
+        map.setLayoutProperty("highlighted-route-casing", "visibility", "visible");
+      }
+      if (map.getLayer("highlighted-route-core")) {
+        map.setPaintProperty("highlighted-route-core", "line-color", color);
+        map.setLayoutProperty("highlighted-route-core", "visibility", "visible");
+      }
+      if (bounds) {
+        initialFitDoneRef.current = true;
+        map.fitBounds(bounds, {
+          padding: { top: 68, bottom: 56, left: 56, right: 56 },
+          maxZoom: 15,
+          duration: 600,
+        });
+      }
+    };
+
+    if (map.isStyleLoaded()) {
+      applyLayers();
+      return;
+    }
+    map.once("idle", applyLayers);
+    return () => {
+      map.off("idle", applyLayers);
+    };
+  }, [readyMap, highlightRoute, isDark, season, computeRouteBounds]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -772,9 +979,9 @@ export function TerritoryView({
   ];
 
   const renderHeader = (headerSubtitle: string) => (
-    <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
           Map
         </h1>
         <p className="mt-0.5 text-xs text-[var(--text-muted)]">{headerSubtitle}</p>
@@ -797,7 +1004,7 @@ export function TerritoryView({
           onClick={() => setHelpOpen(true)}
           aria-label="How the map works"
           title="How the map works"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
         >
           <HelpCircle className="h-4 w-4" />
         </button>
@@ -807,9 +1014,9 @@ export function TerritoryView({
 
   if (loading) {
     return (
-      <div className="space-y-5">
+      <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
         {renderHeader("Loading GPS routes...")}
-        <div className="flex min-h-[360px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
+        <div className="flex min-h-[360px] items-center justify-center text-xs font-medium text-[var(--text-subtle)]">
           Loading map...
         </div>
         <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />
@@ -819,20 +1026,22 @@ export function TerritoryView({
 
   if (error || !dataset || !state) {
     return (
-      <div className="space-y-5">
+      <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
         {renderHeader(
           routeScope === "all"
             ? "0 GPS routes logged yet"
             : `No ${season.year} GPS routes yet`,
         )}
-        <EmptyState
-          message={
-            error ??
-            (routeScope === "all"
-              ? "No GPS route data is available yet."
-              : `No ${season.year} GPS routes logged yet. Switch to Heatmap or Fog of World to view all-time routes.`)
-          }
-        />
+        <div className="p-4 sm:p-6">
+          <EmptyState
+            message={
+              error ??
+              (routeScope === "all"
+                ? "No GPS route data is available yet."
+                : `No ${season.year} GPS routes logged yet. Switch to Heatmap or Fog of World to view all-time routes.`)
+            }
+          />
+        </div>
         <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />
       </div>
     );
@@ -885,93 +1094,127 @@ export function TerritoryView({
           : `${dataset.gpsActivities.toLocaleString("en-US")} GPS routes · ${formatDateDisplay(dataset.dateRange.start)} to ${formatDateDisplay(dataset.dateRange.end)}`;
 
   return (
-    <div className="space-y-5">
+    <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
       {/* Header & Controls */}
       {renderHeader(subtitle)}
 
+      {/* Highlighted route banner */}
+      {highlightRoute && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)]/60 px-4 py-2.5 text-xs sm:px-6"
+          style={{ borderLeft: `3px solid ${getTeamColor(highlightRoute.team, isDark, season)}` }}
+        >
+          <div className="min-w-0 truncate">
+            <span className="text-[var(--text-subtle)]">Showing route: </span>
+            <strong className="font-semibold text-[var(--text)]">
+              {highlightRoute.title || highlightRoute.type}
+            </strong>
+            <span className="text-[var(--text-muted)]">
+              {" "}
+              · {highlightRoute.name} · {highlightRoute.distanceKm.toFixed(1)} km ·{" "}
+              {formatDateDisplay(highlightRoute.dateStr)}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const bounds = computeRouteBounds(highlightRoute.poly);
+                const map = mapRef.current;
+                if (map && bounds) {
+                  map.fitBounds(bounds, {
+                    padding: { top: 68, bottom: 56, left: 56, right: 56 },
+                    maxZoom: 15,
+                    duration: 600,
+                  });
+                }
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+            >
+              <LocateFixed className="h-3 w-3" />
+              Zoom to route
+            </button>
+            {onClearHighlightRoute && (
+              <button
+                type="button"
+                onClick={onClearHighlightRoute}
+                className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                <X className="h-3 w-3" />
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Scoreboard Strip */}
-      <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+      <section className="border-b border-[var(--border)]">
         {effectiveMode === "fog" ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Area Cleared
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+          <div className="grid grid-cols-2 divide-y divide-[var(--border)] text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Area cleared</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {totals.totalKm2.toFixed(1)} km²
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Hexes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Hexes</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {totals.totalHexes.toLocaleString("en-US")}
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                GPS Routes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">GPS routes</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {dataset.gpsActivities}
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Most Hexes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold text-[var(--text)]">
-                {explorers[0]?.name ?? "-"}
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Most hexes</div>
+              <div className="mt-1 truncate text-lg font-bold text-[var(--text)]">
+                {explorers[0]?.name ?? "—"}
               </div>
             </div>
           </div>
         ) : effectiveMode === "heatmap" ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                GPS Routes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+          <div className="grid grid-cols-2 divide-y divide-[var(--border)] text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">GPS routes</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {state.routeCount.toLocaleString("en-US")}
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Total Distance
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Total distance</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {state.totalRouteDistanceKm.toLocaleString("en-US", {
                   maximumFractionDigits: 0,
                 })}{" "}
                 km
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Athletes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums text-[var(--text)]">
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Athletes</div>
+              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {explorers.length}
               </div>
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Most Routes
-              </div>
-              <div className="mt-0.5 text-2xl font-bold text-[var(--text)]">
-                {explorers[0]?.name ?? "-"}
+            <div className="px-3 py-3.5">
+              <div className="text-[11px] text-[var(--text-subtle)]">Most routes</div>
+              <div className="mt-1 truncate text-lg font-bold text-[var(--text)]">
+                {explorers[0]?.name ?? "—"}
               </div>
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-5">
             {/* Monthly rounds scoreboard + pill strip */}
             {monthlySummary && (
               <div className="space-y-2.5 border-b border-[var(--border)] pb-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-                    Monthly Rounds
+                  <span className="text-xs font-semibold text-[var(--text-muted)]">
+                    Monthly rounds
                   </span>
                   <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums text-[var(--text)]">
                     {season.teams.map((t) => (
@@ -991,14 +1234,14 @@ export function TerritoryView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <button
                     type="button"
                     onClick={() => setSelectedMonth("all")}
-                    className={`shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`shrink-0 rounded-[3px] border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                       resolvedMonth === null
-                        ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                        : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                        ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                     }`}
                   >
                     All {datasetYear}
@@ -1025,12 +1268,12 @@ export function TerritoryView({
                             ? `${round.shortLabel}: no routes`
                             : `${round.shortLabel}: ${tooltipSummary}`
                         }
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[11px] font-semibold transition-colors ${
                           disabled
                             ? "cursor-not-allowed border-transparent text-[var(--text-subtle)] opacity-45"
                             : active
-                              ? "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                              : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                              ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                              : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                         }`}
                       >
                         {round.winner !== null && (
@@ -1055,20 +1298,22 @@ export function TerritoryView({
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamAColor }} />
                     {teamA ? teamA.label : "Team A"}
                   </div>
-                  <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                    {teamAHexes}
-                    <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="font-display text-3xl font-extrabold leading-none tabular-nums text-[var(--text)] sm:text-4xl">
+                      {teamAHexes}
+                    </span>
+                    <span className="hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
                       {hexWord(teamAHexes)} · {teamAKm2.toFixed(1)} km²
                     </span>
                   </div>
                 </div>
 
                 <div className="text-center">
-                  <div className="font-mono-num whitespace-nowrap text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                  <div className="whitespace-nowrap text-[11px] text-[var(--text-subtle)]">
                     <span className="hidden sm:inline">{periodLabel} · </span>
                     {effectiveMode === "turf_visits" ? "Contested" : "Total"}
                   </div>
-                  <div className="mt-0.5 font-mono-num text-sm font-semibold text-[var(--text-muted)]">
+                  <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">
                     {effectiveMode === "turf_visits"
                       ? `${totals.contestedHexes} ${hexWord(totals.contestedHexes)}`
                       : `${totals.totalHexes} ${hexWord(totals.totalHexes)}`}
@@ -1080,16 +1325,18 @@ export function TerritoryView({
                     {teamB ? teamB.label : "Team B"}
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: teamBColor }} />
                   </div>
-                  <div className="mt-0.5 text-xl font-bold tabular-nums text-[var(--text)] sm:text-2xl">
-                    {teamBHexes}
-                    <span className="ml-1.5 hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
+                  <div className="mt-0.5 flex flex-wrap items-baseline justify-end gap-x-1.5">
+                    <span className="hidden text-xs font-medium text-[var(--text-muted)] sm:inline">
                       {hexWord(teamBHexes)} · {teamBKm2.toFixed(1)} km²
+                    </span>
+                    <span className="font-display text-3xl font-extrabold leading-none tabular-nums text-[var(--text)] sm:text-4xl">
+                      {teamBHexes}
                     </span>
                   </div>
                 </div>
               </div>
 
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+              <div className="flex h-2 w-full overflow-hidden bg-[var(--surface-subtle)]">
                 <div
                   className="h-full transition-[width] duration-300"
                   style={{ width: `${aPct}%`, backgroundColor: teamAColor }}
@@ -1111,8 +1358,8 @@ export function TerritoryView({
       </section>
 
       {/* Main MapLibre Canvas */}
-      <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
+      <section className="overflow-hidden border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5 sm:px-6">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
             {resolvedViewMode === "territory" && hasTeams && (
               <SegmentedControl
@@ -1141,13 +1388,15 @@ export function TerritoryView({
                   if (v === "all") {
                     setFilterAthlete(null);
                     setFilterTeam(null);
+                    flyToBounds(state.primaryBounds);
                   } else if (v === "team" && myTeam) {
                     setFilterAthlete(null);
                     setFilterTeam(myTeam);
                   } else if (v === "me" && meExplorer) {
                     setFilterTeam(null);
                     setFilterAthlete(meExplorer.name);
-                    flyToPoint(meExplorer.centroid, 12.1);
+                    if (meExplorer.primaryBounds) flyToBounds(meExplorer.primaryBounds);
+                    else flyToPoint(meExplorer.centroid, 12.1);
                   }
                 }}
                 options={[
@@ -1160,8 +1409,11 @@ export function TerritoryView({
             {filterAthlete && filterAthlete !== me && (
               <button
                 type="button"
-                onClick={() => setFilterAthlete(null)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]"
+                onClick={() => {
+                  setFilterAthlete(null);
+                  flyToBounds(state.primaryBounds);
+                }}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]"
               >
                 Filter: {filterAthlete}
                 <X className="h-3 w-3" />
@@ -1180,7 +1432,7 @@ export function TerritoryView({
                     const target = clusters.find((c) => c.label === e.target.value);
                     if (target) flyToBounds(target.bounds);
                   }}
-                  className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] py-1 pl-6 pr-2 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus:outline-none"
+                  className="rounded-[3px] border border-[var(--border)] bg-[var(--bg)] py-1 pl-6 pr-2 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus:outline-none"
                 >
                   <option value="" disabled>
                     Jump to area
@@ -1196,7 +1448,7 @@ export function TerritoryView({
             <button
               type="button"
               onClick={() => flyToBounds(state.allBounds)}
-              className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              className="rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
             >
               Fit all
             </button>
@@ -1207,7 +1459,7 @@ export function TerritoryView({
           <div ref={mapContainerRef} className="h-full w-full" />
 
           {/* Legend overlay */}
-          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+          <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-3.75rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-[3px] border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
             {effectiveMode === "fog" ? (
               hasRoutes ? (
                 <>
@@ -1216,7 +1468,7 @@ export function TerritoryView({
                     Cleared
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
+                    <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
                     Unexplored
                   </span>
                 </>
@@ -1230,7 +1482,7 @@ export function TerritoryView({
                     Cleared
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-slate-900/75" />
+                    <span className="h-2.5 w-2.5 rounded-sm bg-zinc-900/75" />
                     Unexplored
                   </span>
                 </>
@@ -1266,8 +1518,8 @@ export function TerritoryView({
                 <span className="flex items-center gap-1 text-[var(--text-subtle)]">
                   <span>1</span>
                   {(isDark
-                    ? ["#334155", "#475569", "#64748b", "#94a3b8"]
-                    : ["#cbd5e1", "#94a3b8", "#64748b", "#334155"]
+                    ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
+                    : ["#d4d4d8", "#a1a1aa", "#71717a", "#3f3f46"]
                   ).map((c, i) => (
                     <span
                       key={c}
@@ -1288,11 +1540,11 @@ export function TerritoryView({
         </div>
       </section>
 
-      {/* Bottom Balanced Bento: Standings + Recent Activities */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-7">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--text)]">Standings</h2>
+      {/* Bottom Flush Split: Standings + Recent Activities */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--border)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        <div className="lg:col-span-7">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] px-4 py-3.5 sm:px-6">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Standings</h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
               Click a row to filter map
             </span>
@@ -1300,70 +1552,73 @@ export function TerritoryView({
 
           <div className="divide-y divide-[var(--border)]">
             {explorers.map((exp, idx) => {
-              const color =
-                effectiveMode === "heatmap"
-                  ? heatmapCoreColor
-                  : effectiveMode === "fog"
-                    ? fogEdgeColor
-                    : getTeamColor(exp.team, isDark, season);
+              const color = getTeamColor(exp.team, isDark, season);
               const primaryValue = effectiveMode === "heatmap" ? exp.activitiesCount : exp.uniqueHexes;
               const pct = Math.max(3, (primaryValue / maxExplorerMetric) * 100);
               const active = filterAthlete === exp.name;
               return (
                 <div
                   key={exp.name}
-                  className={`flex items-center gap-2 rounded-md px-1.5 py-2 transition-colors ${
-                    active ? "bg-[var(--surface-hover)]" : "hover:bg-[var(--surface-subtle)]"
+                  className={`relative flex items-center gap-2 px-4 py-2 transition-colors sm:px-6 ${
+                    active ? "bg-[var(--surface-subtle)]" : "hover:bg-[var(--surface-hover)]"
                   }`}
                 >
+                  <span
+                    className="absolute inset-y-0 left-0 w-[3px]"
+                    style={{ backgroundColor: color }}
+                    aria-hidden="true"
+                  />
                   <button
                     type="button"
                     onClick={() => {
                       if (active) {
                         setFilterAthlete(null);
                         setFilterTeam(null);
+                        flyToBounds(state.primaryBounds);
                       } else {
                         setFilterTeam(null);
                         setFilterAthlete(exp.name);
-                        flyToPoint(exp.centroid, 12.1);
+                        if (exp.primaryBounds) flyToBounds(exp.primaryBounds);
+                        else flyToPoint(exp.centroid, 12.1);
                       }
                     }}
-                    className="grid flex-1 grid-cols-[24px_86px_minmax(0,1fr)_auto] items-center gap-2.5 text-left"
+                    className="grid flex-1 grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2.5 pl-1 text-left sm:grid-cols-[26px_156px_minmax(0,1fr)_auto]"
                   >
-                    <span className="font-mono-num text-[11px] text-[var(--text-subtle)]">
+                    <span className="text-xs font-semibold tabular-nums text-[var(--text-subtle)]">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
                     <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="h-3.5 w-[3px] shrink-0 rounded-full"
-                        style={{ backgroundColor: color }}
+                      <AthleteAvatar
+                        name={exp.name}
+                        color={getTeamColor(exp.team, isDark, season)}
+                        size="sm"
                       />
-                      <span className="truncate text-xs font-semibold text-[var(--text)]">
+                      <span className="truncate text-[13px] font-semibold text-[var(--text)]">
                         {exp.name}
                       </span>
                     </span>
-                    <div className="hidden h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:block">
+                    <div className="hidden h-[2.5px] w-full bg-[var(--border)] sm:block">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full"
                         style={{ width: `${pct}%`, backgroundColor: color }}
                       />
                     </div>
                     <div className="text-right tabular-nums">
                       {effectiveMode === "heatmap" ? (
                         <>
-                          <div className="text-xs font-semibold text-[var(--text)]">
+                          <div className="text-[13px] font-bold text-[var(--text)]">
                             {exp.activitiesCount} routes
                           </div>
-                          <div className="text-[10px] text-[var(--text-subtle)]">
+                          <div className="text-[10.5px] text-[var(--text-subtle)]">
                             {exp.distanceKm.toFixed(0)} km · {exp.uniqueHexes} hexes
                           </div>
                         </>
                       ) : (
                         <>
-                          <div className="text-xs font-semibold text-[var(--text)]">
+                          <div className="text-[13px] font-bold text-[var(--text)]">
                             {exp.uniqueHexes} hexes
                           </div>
-                          <div className="text-[10px] text-[var(--text-subtle)]">
+                          <div className="text-[10.5px] text-[var(--text-subtle)]">
                             {exp.areaKm2.toFixed(1)} km² · {exp.firstDiscoveries} new
                           </div>
                         </>
@@ -1375,7 +1630,7 @@ export function TerritoryView({
                     onClick={() => onOpenAthlete(exp.name)}
                     title={`Open ${exp.name}'s profile`}
                     aria-label={`Open ${exp.name}'s profile`}
-                    className="rounded p-1 text-[var(--text-subtle)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                    className="rounded-[3px] p-1 text-[var(--text-subtle)] hover:bg-[var(--bg)] hover:text-[var(--text)]"
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
@@ -1383,52 +1638,48 @@ export function TerritoryView({
               );
             })}
           </div>
-        </Card>
+        </div>
 
-        <Card className="lg:col-span-5">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--text)]">Recent Activities</h2>
+        <div className="lg:col-span-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
+              Recent Activities
+            </h2>
             <span className="text-[11px] text-[var(--text-subtle)]">
               {filterAthlete
                 ? `${filterAthlete} · click to zoom`
-                  : filterTeam
-                    ? `${getTeamLabel(filterTeam, season)} · click to zoom`
-                    : "Click to zoom"}
+                : filterTeam
+                  ? `${getTeamLabel(filterTeam, season)} · click to zoom`
+                  : "Click to zoom"}
             </span>
           </div>
 
-          <div className="max-h-[420px] divide-y divide-[var(--border)] overflow-y-auto pr-1">
+          <div className="max-h-[460px] divide-y divide-[var(--border)] overflow-y-auto">
             {recentEvents.map((ev) => (
               <button
                 key={ev.id}
                 type="button"
                 onClick={() => flyToPoint(ev.centroid, 12.6)}
-                className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)] sm:px-5"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className="h-4 w-[3px] shrink-0 rounded-full"
-                    style={{
-                      backgroundColor:
-                        effectiveMode === "heatmap"
-                          ? heatmapCoreColor
-                          : effectiveMode === "fog"
-                            ? fogEdgeColor
-                            : getTeamColor(ev.team, isDark, season),
-                    }}
+                  <AthleteAvatar
+                    name={ev.name}
+                    color={getTeamColor(ev.team, isDark, season)}
+                    size="md"
                   />
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-[var(--text)]">
+                    <div className="truncate text-[12.5px] font-semibold text-[var(--text)]">
                       {ev.name} · {ev.title || ev.type}
                     </div>
-                    <div className="font-mono-num text-[10px] text-[var(--text-subtle)]">
-                      {formatDateDisplay(ev.dateStr)} · {ev.type} · {ev.distanceKm.toFixed(1)} km ·{" "}
+                    <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
+                      {formatDateDisplay(ev.dateStr)} · {ev.distanceKm.toFixed(1)} km ·{" "}
                       {formatEffort(ev.effort)} eff
                     </div>
                   </div>
                 </div>
-                <div className="shrink-0 text-right font-mono-num text-[10.5px]">
-                  <div className="font-semibold text-[var(--text)]">+{ev.newHexes} new</div>
+                <div className="shrink-0 text-right text-[11px] tabular-nums">
+                  <div className="font-bold text-[var(--text)]">+{ev.newHexes} new</div>
                   {ev.flippedHexes > 0 && (
                     <div className="text-[var(--text-muted)]">{ev.flippedHexes} flipped</div>
                   )}
@@ -1436,7 +1687,7 @@ export function TerritoryView({
               </button>
             ))}
           </div>
-        </Card>
+        </div>
       </div>
 
       <MapHelpModal open={helpOpen} onClose={handleCloseHelp} season={season} />

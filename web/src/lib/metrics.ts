@@ -1912,9 +1912,9 @@ export function computeHomePersonalSummary(
   const avgWeeklyEffort =
     weeklyTrend.reduce((sum, w) => sum + w.effort, 0) / Math.max(1, weeklyTrend.length);
 
-  // 5-row ladder neighbourhood centered on athlete
+  // 3-row ladder neighbourhood centered on athlete (1 above, you, 1 below)
   const myIdx = standings.findIndex((s) => s.name === athlete);
-  const winSize = Math.min(5, standings.length);
+  const winSize = Math.min(3, standings.length);
   let sliceStart = Math.max(0, myIdx - Math.floor(winSize / 2));
   if (sliceStart + winSize > standings.length) {
     sliceStart = Math.max(0, standings.length - winSize);

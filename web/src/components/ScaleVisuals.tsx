@@ -36,8 +36,8 @@ function EverestPeaks({ totalElevationM, isDark }: { totalElevationM: number; is
   const vbH = pad * 2 + rows * h + (rows - 1) * gy;
 
   const fillColor = isDark ? "#38bdf8" : "#0284c7";
-  const ghostFill = isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.06)";
-  const ghostStroke = isDark ? "rgba(148,163,184,0.38)" : "rgba(15,23,42,0.2)";
+  const ghostFill = isDark ? "rgba(161,161,170,0.14)" : "rgba(9,9,11,0.06)";
+  const ghostStroke = isDark ? "rgba(161,161,170,0.38)" : "rgba(9,9,11,0.2)";
 
   return (
     <svg viewBox={`0 0 ${vbW} ${vbH}`} className="w-full max-w-[320px]" role="img" aria-label={`${everests.toFixed(2)} times Mt Everest`}>
@@ -119,7 +119,7 @@ function MovingTimeSuns({ totalTimeMin, isDark }: { totalTimeMin: number; isDark
   const vbH = pad * 2 + rows * size + (rows - 1) * gap;
 
   const activeColor = isDark ? "#f59e0b" : "#d97706";
-  const ghostColor = isDark ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.12)";
+  const ghostColor = isDark ? "rgba(161,161,170,0.22)" : "rgba(9,9,11,0.12)";
 
   return (
     <svg viewBox={`0 0 ${vbW} ${vbH}`} className="w-full" role="img" aria-label={`${totalDays.toFixed(1)} days of moving time`}>
@@ -168,18 +168,18 @@ export function ScaleVisuals({ totalElevationM, totalTimeMin, isDark }: ScaleVis
   const totalDays = totalHours / 24;
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+    <div className="grid grid-cols-1 divide-y divide-[var(--border)] overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)] md:grid-cols-2 md:divide-x md:divide-y-0">
+      <div className="flex flex-col justify-between p-4 sm:p-5">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
-            Elevation Gained
+          <div className="text-xs font-semibold text-[var(--text-muted)]">
+            Elevation gained
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5">
-            <span className="text-2xl font-bold tracking-tight tabular-nums text-[var(--text)]">
+            <span className="font-display text-3xl font-extrabold leading-none tracking-tight tabular-nums text-[var(--text)]">
               {everests.toFixed(2)}× Mt Everest
             </span>
             <span className="text-xs tabular-nums text-[var(--text-muted)]">
-              {Math.round(totalElevationM).toLocaleString("en-US")} m total · 8,849 m/peak
+              +{Math.round(totalElevationM).toLocaleString("en-US")} m · 8,849 m/peak
             </span>
           </div>
         </div>
@@ -188,17 +188,17 @@ export function ScaleVisuals({ totalElevationM, totalTimeMin, isDark }: ScaleVis
         </div>
       </div>
 
-      <div className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <div className="flex flex-col justify-between p-4 sm:p-5">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
-            Moving Time
+          <div className="text-xs font-semibold text-[var(--text-muted)]">
+            Moving time
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5">
-            <span className="text-2xl font-bold tracking-tight tabular-nums text-[var(--text)]">
+            <span className="font-display text-3xl font-extrabold leading-none tracking-tight tabular-nums text-[var(--text)]">
               {totalDays.toFixed(1)} days
             </span>
             <span className="text-xs tabular-nums text-[var(--text-muted)]">
-              {Math.round(totalHours).toLocaleString("en-US")} hours total · each sun = 24 hours
+              {Math.round(totalHours).toLocaleString("en-US")} hours · each sun = 24h
             </span>
           </div>
         </div>

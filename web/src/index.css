@@ -4,30 +4,30 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f7f8fa;
+  --bg: #f8f8f9;
   --surface: #ffffff;
-  --surface-subtle: #f1f3f7;
-  --surface-hover: #e8ecf2;
-  --border: #e2e6ee;
-  --border-strong: #cdd3df;
-  --text: #0d1117;
-  --text-muted: #4b5565;
-  --text-subtle: #697386;
+  --surface-subtle: #efeff2;
+  --surface-hover: #e7e7ec;
+  --border: #e3e3e8;
+  --border-strong: #c4c4cc;
+  --text: #09090b;
+  --text-muted: #52525b;
+  --text-subtle: #71717a;
   --accent-sky: #0284c7;
   --accent-sun: #d97706;
   color-scheme: light;
 }
 
 .dark {
-  --bg: #080a0e;
-  --surface: #0f1218;
-  --surface-subtle: #151a23;
-  --surface-hover: #1b222e;
-  --border: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #f3f5f8;
-  --text-muted: #9aa4b2;
-  --text-subtle: #697586;
+  --bg: #0a0a0c;
+  --surface: #121215;
+  --surface-subtle: #1a1a1f;
+  --surface-hover: #222228;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-subtle: #71717a;
   --accent-sky: #38bdf8;
   --accent-sun: #f59e0b;
   color-scheme: dark;
@@ -38,7 +38,7 @@
   body {
     background-color: var(--bg);
     color: var(--text);
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     margin: 0;
@@ -55,8 +55,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.font-mono-num {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+.font-display {
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
@@ -65,8 +65,9 @@
   background: var(--surface) !important;
   color: var(--text) !important;
   border: 1px solid var(--border-strong) !important;
-  border-radius: 8px !important;
+  border-radius: 4px !important;
   padding: 6px 10px !important;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   font-size: 12px !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3) !important;
 }
@@ -78,7 +79,7 @@
 .maplibregl-ctrl-group {
   background: var(--surface) !important;
   border: 1px solid var(--border-strong) !important;
-  border-radius: 8px !important;
+  border-radius: 4px !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
   overflow: hidden;
 }
@@ -103,7 +104,7 @@
   font-size: 10px !important;
   background: var(--surface) !important;
   color: var(--text-subtle) !important;
-  border-top-left-radius: 6px;
+  border-top-left-radius: 4px;
 }
 
 .maplibregl-ctrl-attrib a {
@@ -121,59 +122,6 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-/* Continuous replay timeline scrubber */
-.replay-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-  height: 20px;
-}
-
-.replay-slider:focus-visible {
-  outline: none;
-}
-
-.replay-slider::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: transparent;
-}
-
-.replay-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 14px;
-  width: 14px;
-  border-radius: 9999px;
-  background: var(--text);
-  border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-  margin-top: -5px;
-  transition: transform 0.12s ease;
-}
-
-.replay-slider:hover::-webkit-slider-thumb,
-.replay-slider:active::-webkit-slider-thumb {
-  transform: scale(1.18);
-}
-
-.replay-slider::-moz-range-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: transparent;
-}
-
-.replay-slider::-moz-range-thumb {
-  height: 14px;
-  width: 14px;
-  border-radius: 9999px;
-  background: var(--text);
-  border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-  transition: transform 0.12s ease;
 }
 
 /* Light card & view entrance animations */
@@ -209,15 +157,15 @@
 }
 
 .animate-fade-up {
-  animation: fade-up 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: fade-up 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-fade-in {
-  animation: fade-in 260ms ease-out both;
+  animation: fade-in 240ms ease-out both;
 }
 
 .animate-modal-pop {
-  animation: modal-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: modal-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

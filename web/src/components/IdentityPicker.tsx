@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Check, User, X } from "lucide-react";
 import type { RosterMember } from "../lib/metrics";
 import { type SeasonConfig, getTeamColor, getTeamLabel } from "../lib/seasons";
+import { AthleteAvatar } from "./AthleteAvatar";
 
 interface IdentityPickerProps {
   mode: "splash" | "switcher";
@@ -12,13 +13,6 @@ interface IdentityPickerProps {
   onSelectAthlete: (name: string) => void;
   onSelectGuest: () => void;
   onClose?: () => void;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
 export function IdentityPicker({
@@ -36,8 +30,8 @@ export function IdentityPicker({
     ? getTeamColor(season.teams[1].id, isDark, season)
     : season.teams.length === 1
       ? isDark
-        ? "#94a3b8"
-        : "#64748b"
+        ? "#a1a1aa"
+        : "#71717a"
       : "#3b82f6";
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -67,13 +61,13 @@ export function IdentityPicker({
       aria-label={mode === "splash" ? "Choose your profile" : "Switch profile"}
     >
       <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-4 py-6 sm:px-6">
-        <div className="animate-modal-pop relative rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7">
+        <div className="animate-modal-pop relative rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl sm:p-7">
           {mode === "switcher" && onClose && (
             <button
               type="button"
               onClick={onClose}
               aria-label="Close profile switcher"
-              className="absolute right-4 top-4 rounded-md p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+              className="absolute right-4 top-4 rounded-[3px] p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -99,7 +93,7 @@ export function IdentityPicker({
               <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
                 Sleep Comp Fitness Comp
               </span>
-              <span className="font-mono-num text-xs font-normal text-[var(--text-subtle)]">
+              <span className="tabular-nums text-xs font-normal text-[var(--text-subtle)]">
                 {season.year}
               </span>
             </div>
@@ -114,7 +108,7 @@ export function IdentityPicker({
             <button
               type="button"
               onClick={onSelectGuest}
-              className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 ${
+              className={`flex w-full items-center justify-between gap-3 rounded-[3px] border px-3.5 py-2.5 text-left transition-colors ${
                 isGuestActive
                   ? "border-[var(--border-strong)] bg-[var(--surface-hover)]"
                   : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
@@ -144,7 +138,7 @@ export function IdentityPicker({
                       style={{ backgroundColor: teamColor }}
                       aria-hidden="true"
                     />
-                    <h2 className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <h2 className="text-xs font-semibold text-[var(--text-muted)]">
                       {getTeamLabel(team, season)}
                     </h2>
                   </div>
@@ -157,21 +151,13 @@ export function IdentityPicker({
                           key={member.name}
                           type="button"
                           onClick={() => onSelectAthlete(member.name)}
-                          className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all duration-150 ${
+                          className={`flex items-center gap-2.5 rounded-[3px] border p-2.5 text-left transition-colors ${
                             active
-                              ? "border-[var(--border-strong)] bg-[var(--surface-hover)]"
-                              : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+                              ? "border-[var(--text)] bg-[var(--surface-subtle)]"
+                              : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
                           }`}
                         >
-                          <div
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-[var(--surface)] font-mono-num text-[11px] font-semibold text-[var(--text)] ${
-                              active
-                                ? "border-[var(--border-strong)] ring-1 ring-[var(--border-strong)]"
-                                : "border-[var(--border)]"
-                            }`}
-                          >
-                            {getInitials(member.name)}
-                          </div>
+                          <AthleteAvatar name={member.name} color={teamColor} size="md" />
                           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--text)]">
                             {member.name}
                           </span>

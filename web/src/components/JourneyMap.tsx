@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import maplibregl from "maplibre-gl";
 import { AUCKLAND_COORDS } from "../lib/constants";
 import type { JourneyMilestones } from "../lib/metrics";
@@ -64,7 +64,6 @@ export function JourneyMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const hasFocusedRef = useRef(false);
-  const [tilted, setTilted] = useState(true);
 
   const { reached, current, nextStop, waypoints, totalKm } = milestones;
 
@@ -94,8 +93,8 @@ export function JourneyMap({
       style: styleUrl,
       center: [(AUCKLAND_COORDS.lon + current.lon) / 2, (AUCKLAND_COORDS.lat + current.lat) / 2],
       zoom: 2.2,
-      pitch: tilted ? 30 : 0,
-      bearing: tilted ? -6 : 0,
+      pitch: 0,
+      bearing: 0,
       attributionControl: { compact: true },
     });
 
@@ -109,8 +108,8 @@ export function JourneyMap({
 
     map.on("load", () => {
       const accent = isDark ? "#38bdf8" : "#0284c7";
-      const mutedLine = isDark ? "#64748b" : "#94a3b8";
-      const dotStroke = isDark ? "#0f172a" : "#ffffff";
+      const mutedLine = isDark ? "#71717a" : "#a1a1aa";
+      const dotStroke = isDark ? "#09090b" : "#ffffff";
 
       if (reached) {
         map.addSource("arc-reached", {
@@ -258,7 +257,7 @@ export function JourneyMap({
             "start",
             accent,
             "current",
-            isDark ? "#f8fafc" : "#0f172a",
+            isDark ? "#fafafa" : "#09090b",
             mutedLine,
           ],
           "circle-stroke-color": dotStroke,
@@ -316,22 +315,12 @@ export function JourneyMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.easeTo({
-      pitch: tilted ? 30 : 0,
-      bearing: tilted ? -6 : 0,
-      duration: 450,
-    });
-  }, [tilted]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
     if (focusTarget) {
       hasFocusedRef.current = true;
       map.flyTo({
         center: [focusTarget.lon, focusTarget.lat],
         zoom: 4.3,
-        pitch: tilted ? 36 : 0,
+        pitch: 0,
         duration: 900,
       });
     } else if (hasFocusedRef.current) {
@@ -342,16 +331,16 @@ export function JourneyMap({
         duration: 750,
       });
     }
-  }, [focusTarget, bounds, tilted]);
+  }, [focusTarget, bounds]);
 
   const toGo = nextStop ? Math.max(0, nextStop.km - totalKm) : 0;
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+    <div className="relative overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
-            Distance Covered
+          <div className="text-xs font-semibold text-[var(--text-muted)]">
+            Distance covered
           </div>
           <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm">
             <span className="font-semibold tabular-nums text-[var(--text)]">
@@ -363,28 +352,19 @@ export function JourneyMap({
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {focusTarget && onResetFocus && (
-            <button
-              type="button"
-              onClick={onResetFocus}
-              className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
-            >
-              Reset view
-            </button>
-          )}
+        {focusTarget && onResetFocus && (
           <button
             type="button"
-            onClick={() => setTilted((v) => !v)}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+            onClick={onResetFocus}
+            className="rounded-[3px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
           >
-            {tilted ? "Flat view" : "Tilt 3D"}
+            Reset view
           </button>
-        </div>
+        )}
       </div>
       <div className="relative h-[340px] w-full">
         <div ref={containerRef} className="h-full w-full" />
-        <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+        <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-3 rounded-[3px] border border-[var(--border)] bg-[var(--surface)]/92 px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">
           <span className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-[var(--accent-sky)]" />
             Auckland
@@ -395,7 +375,7 @@ export function JourneyMap({
           </span>
           {nextStop && (
             <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-slate-400" />
+              <span className="h-2 w-2 rounded-full bg-zinc-400" />
               Next: {nextStop.name}
             </span>
           )}

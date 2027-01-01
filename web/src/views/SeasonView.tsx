@@ -2,10 +2,12 @@ import { memo, useMemo, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type * as echarts from "echarts";
 import { ActivityMatrix } from "../components/ActivityMatrix";
+import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EChart, chartThemeColors } from "../components/EChart";
+import { HeroLeadSparkline } from "../components/HeroLeadSparkline";
 import { SeasonSwingChart } from "../components/SeasonSwingChart";
 import { SessionLandscape } from "../components/SessionLandscape";
-import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
+import { EmptyState, SegmentedControl, Select } from "../components/ui";
 import { type Activity, addDays, daysBetween } from "../lib/data";
 import {
   type DailyReplayAthlete,
@@ -39,7 +41,7 @@ interface SeasonViewProps {
 type LadderMetric = "effort" | "distanceKm" | "elevationM" | "sessions";
 type LadderScope = "year" | "month" | "30d";
 
-const ROW_H = 52;
+const ROW_H = 56;
 
 function MiniSparkline({
   values,
@@ -52,8 +54,8 @@ function MiniSparkline({
 }) {
   if (values.length === 0) return null;
   const max = Math.max(...values, 1);
-  const w = 72;
-  const h = 20;
+  const w = 64;
+  const h = 18;
   const pad = 2;
   const innerW = w - pad * 2;
   const innerH = h - pad * 2;
@@ -93,12 +95,12 @@ function MiniSparkline({
         strokeLinejoin="round"
         strokeOpacity={0.85}
       />
-      <circle cx={lastX} cy={lastY} r={2.2} fill={color} />
+      <circle cx={lastX} cy={lastY} r={2} fill={color} />
     </svg>
   );
 }
 
-const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
+const WeeklyRhythmPanel = memo(function WeeklyRhythmPanel({
   yearActivities,
   season,
   isDark,
@@ -150,7 +152,8 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
               ? `${t.shortLabel}: ${formatEffort(row.effortByTeam[t.id] ?? 0)}`
               : `${t.shortLabel}: ${row.sessionsByTeam[t.id] ?? 0}`,
           );
-          const tot = metric === "effort" ? formatEffort(row.totalEffort) : String(row.totalSessions);
+          const tot =
+            metric === "effort" ? formatEffort(row.totalEffort) : String(row.totalSessions);
           return `<strong>${row.day}</strong><br/>${lines.join("<br/>")}<br/>Total: <strong>${tot}</strong>`;
         },
       },
@@ -158,10 +161,10 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         show: hasTeams,
         top: 0,
         right: 0,
-        icon: "roundRect",
-        itemWidth: 9,
-        itemHeight: 9,
-        textStyle: { color: tc.muted, fontSize: 10.5 },
+        icon: "rect",
+        itemWidth: 8,
+        itemHeight: 8,
+        textStyle: { color: tc.muted, fontSize: 11 },
       },
       grid: { left: 6, right: 6, top: 28, bottom: 24, containLabel: true },
       xAxis: {
@@ -169,13 +172,13 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
         data: breakdown.days.map((d) => d.shortDay),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: tc.muted, fontSize: 10.5 },
+        axisLabel: { color: tc.muted, fontSize: 11 },
       },
       yAxis: {
         type: "value",
         max: Math.ceil(maxVal * 1.18),
         splitLine: { lineStyle: { color: tc.grid } },
-        axisLabel: { color: tc.muted, fontSize: 9.5 },
+        axisLabel: { color: tc.muted, fontSize: 10 },
       },
       series: season.teams.map((team, idx) => {
         const isTop = idx === season.teams.length - 1;
@@ -186,7 +189,6 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
           barMaxWidth: 32,
           itemStyle: {
             color: getTeamColor(team.id, isDark, season),
-            ...(isTop ? { borderRadius: [4, 4, 0, 0] } : {}),
           },
           ...(isTop
             ? {
@@ -194,7 +196,7 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
                   show: true,
                   position: "top" as const,
                   color: tc.muted,
-                  fontSize: 9.5,
+                  fontSize: 10,
                   formatter: (p: unknown) => {
                     const t = totals[(p as { dataIndex: number }).dataIndex] ?? 0;
                     return String(Math.round(t));
@@ -213,9 +215,9 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
   }, [breakdown, metric, tc, isDark, season, hasTeams]);
 
   return (
-    <Card className="flex flex-col justify-between gap-3">
+    <div className="flex h-full flex-col justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-[var(--text)]">By Day of Week</h2>
+        <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">By Day of Week</h2>
         <SegmentedControl
           value={metric}
           onChange={setMetric}
@@ -228,39 +230,39 @@ const WeeklyRhythmCard = memo(function WeeklyRhythmCard({
 
       <EChart option={option} height={240} isDark={isDark} />
 
-      <div className="grid grid-cols-3 gap-2 border-t border-[var(--border)] pt-2.5 text-xs tabular-nums">
+      <div className="grid grid-cols-3 gap-2 border-t border-[var(--border)] pt-3 text-center text-xs tabular-nums">
         <div>
-          <div className="text-[10.5px] text-[var(--text-subtle)]">Peak day</div>
-          <div className="font-semibold text-[var(--text)]">
+          <div className="text-[11px] text-[var(--text-subtle)]">Peak day</div>
+          <div className="font-bold text-[var(--text)]">
             {breakdown.peakDay.shortDay} ({Math.round(breakdown.peakDay.totalEffort)})
           </div>
         </div>
         <div>
-          <div className="text-[10.5px] text-[var(--text-subtle)]">Weekend share</div>
-          <div className="font-semibold text-[var(--text)]">
+          <div className="text-[11px] text-[var(--text-subtle)]">Weekend share</div>
+          <div className="font-bold text-[var(--text)]">
             {breakdown.weekendEffortPct.toFixed(1)}%
           </div>
         </div>
         {hasTeams ? (
           <div>
-            <div className="text-[10.5px] text-[var(--text-subtle)]">Weekend lead</div>
-            <div className="font-semibold text-[var(--text)]">
+            <div className="text-[11px] text-[var(--text-subtle)]">Weekend lead</div>
+            <div className="font-bold text-[var(--text)]">
               {getTeamShortLabel(breakdown.weekendLeader.team, season)} +
               {Math.round(breakdown.weekendLeader.margin)}
             </div>
           </div>
         ) : (
           <div>
-            <div className="text-[10.5px] text-[var(--text-subtle)]">Active days</div>
-            <div className="font-semibold text-[var(--text)]">{activeDaysCount}</div>
+            <div className="text-[11px] text-[var(--text-subtle)]">Active days</div>
+            <div className="font-bold text-[var(--text)]">{activeDaysCount}</div>
           </div>
         )}
       </div>
-    </Card>
+    </div>
   );
 });
 
-const TeamRosterShareCard = memo(function TeamRosterShareCard({
+const TeamRosterSharePanel = memo(function TeamRosterSharePanel({
   yearActivities,
   season,
   winProb,
@@ -279,13 +281,13 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
 
   const teams = useMemo(() => {
     const standings = computeStandings(yearActivities);
-    const buildTeam = (teamName: string) => {
+    return season.teams.map((t) => {
       const members = standings
-        .filter((s) => s.team === teamName && s.effort > 0)
+        .filter((s) => s.team === t.id && s.effort > 0)
         .sort((a, b) => b.effort - a.effort);
       const total = members.reduce((sum, m) => sum + m.effort, 0);
       return {
-        team: teamName,
+        team: t.id,
         total,
         members: members.map((m) => ({
           name: m.name,
@@ -294,8 +296,7 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
           sharePct: total > 0 ? (m.effort / total) * 100 : 0,
         })),
       };
-    };
-    return season.teams.map((t) => buildTeam(t.id));
+    });
   }, [yearActivities, season.teams]);
 
   const hoveredMember = useMemo(() => {
@@ -321,45 +322,39 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
     : [1, 0.8, 0.64, 0.48, 0.34, 0.22];
 
   return (
-    <Card className="space-y-2.5 p-4">
+    <div className="space-y-3 px-4 py-4 sm:px-5">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-          Team Breakdown
-        </div>
-        {!winProb.settled ? (
+        <h3 className="text-sm font-bold tracking-tight text-[var(--text)]">Team Breakdown</h3>
+        {!winProb.settled && (
           <span
-            className="font-mono-num rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]"
+            className="rounded-[2px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--text-muted)]"
             title={`Monte Carlo win probability (${winProb.daysRemaining}d remaining)`}
           >
             {winProb.probabilities[0]?.pct >= 99.5
-              ? `Win prob: ${getTeamShortLabel(winProb.probabilities[0].team, season)} >99%`
-              : `Win prob: ${winProb.probabilities
+              ? `${getTeamShortLabel(winProb.probabilities[0].team, season)} >99%`
+              : winProb.probabilities
                   .map((p) => `${getTeamShortLabel(p.team, season)} ${p.pct.toFixed(0)}%`)
-                  .join(" · ")}`}
-          </span>
-        ) : (
-          <span className="font-mono-num text-[10.5px] text-[var(--text-subtle)]">
-            Click a segment for profile
+                  .join(" · ")}
           </span>
         )}
       </div>
 
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {teams.map((t) => {
           const baseColor = getTeamColor(t.team, isDark, season);
           const teamLabel = getTeamLabel(t.team, season);
           return (
             <div key={t.team} className="space-y-1">
               <div className="flex items-baseline justify-between text-xs tabular-nums">
-                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: baseColor }} />
                   {teamLabel}
                 </span>
-                <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                <span className="text-[11.5px] text-[var(--text-muted)]">
                   {formatEffort(t.total)}
                 </span>
               </div>
-              <div className="flex h-6 w-full gap-[2px] overflow-hidden rounded-md bg-[var(--surface-subtle)]">
+              <div className="flex h-5 w-full gap-px overflow-hidden bg-[var(--surface-subtle)]">
                 {t.members.map((m, idx) => {
                   const isHovered = hoveredName === m.name;
                   const isMe = Boolean(me && m.name === me);
@@ -394,35 +389,26 @@ const TeamRosterShareCard = memo(function TeamRosterShareCard({
         })}
       </div>
 
-      <div className="border-t border-[var(--border)] pt-2 text-[11px] tabular-nums text-[var(--text-muted)]">
-        {hoveredMember ? (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-[var(--text)]">
-              {hoveredMember.name}
-              <span className="ml-1.5 font-normal text-[var(--text-subtle)]">
-                ({getTeamLabel(hoveredMember.team, season)})
+      {(hoveredMember || myMember) && (
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+          {hoveredMember ? (
+            <>
+              <span className="font-semibold text-[var(--text)]">{hoveredMember.name}</span>
+              <span className="text-[var(--text)]">
+                {hoveredMember.sharePct.toFixed(1)}% · {formatEffort(hoveredMember.effort)}
               </span>
-            </span>
-            <span className="font-mono-num text-[var(--text)]">
-              {hoveredMember.sharePct.toFixed(1)}% · {formatEffort(hoveredMember.effort)}
-            </span>
-          </div>
-        ) : myMember ? (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-[var(--text)]">
-              Your share: {myMember.name}
-            </span>
-            <span className="font-mono-num text-[var(--text)]">
-              {myMember.sharePct.toFixed(1)}% · {formatEffort(myMember.effort)} eff
-            </span>
-          </div>
-        ) : (
-          <span className="text-[var(--text-subtle)]">
-            Hover a segment to see share
-          </span>
-        )}
-      </div>
-    </Card>
+            </>
+          ) : myMember ? (
+            <>
+              <span className="font-semibold text-[var(--text)]">Your share</span>
+              <span className="text-[var(--text)]">
+                {myMember.sharePct.toFixed(1)}% · {formatEffort(myMember.effort)}
+              </span>
+            </>
+          ) : null}
+        </div>
+      )}
+    </div>
   );
 });
 
@@ -441,8 +427,6 @@ export function SeasonView({
   const teamBId = season.teams[1]?.id ?? "";
   const teamALabel = teamAId ? getTeamLabel(teamAId, season) : "Team A";
   const teamBLabel = teamBId ? getTeamLabel(teamBId, season) : "Team B";
-  const teamAShort = teamAId ? getTeamShortLabel(teamAId, season) : "Team A";
-  const teamBShort = teamBId ? getTeamShortLabel(teamBId, season) : "Team B";
 
   const replayIndex = useMemo(
     () => computeDailyReplayIndex(yearActivities, season),
@@ -454,8 +438,8 @@ export function SeasonView({
   const [ladderMetric, setLadderMetric] = useState<LadderMetric>("effort");
   const [ladderScope, setLadderScope] = useState<LadderScope>("year");
 
-  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : isDark ? "#F97316" : "#EA580C";
-  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
+  const teamAColor = teamAId ? getTeamColor(teamAId, isDark, season) : "#F97316";
+  const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : "#3B82F6";
 
   const records = useMemo(() => computeSeasonRecords(yearActivities), [yearActivities]);
   const winProb = useMemo(
@@ -535,7 +519,7 @@ export function SeasonView({
       byName.set(row.name, { row: { ...row, rank: rankIdx + 1 }, rankIdx });
     });
     return { byName, maxVal };
-  }, [ladderScope, ladderMetric, frame, yearActivities, replayIndex.roster]);
+  }, [ladderScope, ladderMetric, frame, yearActivities, replayIndex.roster, season.end]);
 
   // Goal telemetry
   const goalStats = useMemo(() => {
@@ -555,239 +539,187 @@ export function SeasonView({
   }, [yearActivities, todayStr, season]);
 
   if (yearActivities.length === 0) {
-    return <EmptyState message={`No activities logged yet for ${year}.`} />;
+    return (
+      <div className="p-4 sm:p-6">
+        <EmptyState message={`No activities logged yet for ${year}.`} />
+      </div>
+    );
   }
 
   const teamAPts = frame?.teamEffort[teamAId] ?? 0;
   const teamBPts = frame?.teamEffort[teamBId] ?? 0;
-  const totalPts = teamAPts + teamBPts;
-  const teamAPct = totalPts > 0 ? (teamAPts / totalPts) * 100 : 50;
-  const leadTeamLabel = teamAPts >= teamBPts ? teamAShort : teamBShort;
+  const leadTeamId = teamAPts >= teamBPts ? teamAId : teamBId;
+  const leadTeamColor = leadTeamId ? getTeamColor(leadTeamId, isDark, season) : teamAColor;
+  const leadTeamShort = leadTeamId ? getTeamShortLabel(leadTeamId, season) : "";
   const leadDiff = Math.abs(teamAPts - teamBPts);
   const activeMonth = frame?.monthNum ?? 12;
   const monthsElapsed = frame ? frame.monthNum : 12;
-  const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
-  const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
   const totalGroupEffort = frame
     ? frame.athletes.reduce((sum, a) => sum + a.effort, 0)
     : yearActivities.reduce((sum, a) => sum + a.effort, 0);
-  const activeAthleteCount = frame
-    ? frame.athletes.filter((a) => a.sessions > 0).length
-    : new Set(yearActivities.map((a) => a.name)).size;
   const leaderAthlete = frame?.athletes[0] ?? null;
 
-  const metricLabel = (row: DailyReplayAthlete): { primary: string; secondary: string } => {
+  const formatMetricVal = (row: DailyReplayAthlete): string => {
     switch (ladderMetric) {
       case "distanceKm":
-        return {
-          primary: `${formatEffort(row.distanceKm)} km`,
-          secondary: `${formatEffort(row.effort)} eff`,
-        };
+        return `${Math.round(row.distanceKm).toLocaleString("en-US")} km`;
       case "elevationM":
-        return {
-          primary: `${Math.round(row.elevationM).toLocaleString("en-US")} m`,
-          secondary: `${formatEffort(row.distanceKm, 0)} km`,
-        };
+        return `+${Math.round(row.elevationM).toLocaleString("en-US")} m`;
       case "sessions":
-        return {
-          primary: `${row.sessions}`,
-          secondary: `${formatEffort(row.effort)} eff`,
-        };
+        return `${row.sessions}`;
       default:
-        return {
-          primary: formatEffort(row.effort),
-          secondary: `${Math.round(row.distanceKm).toLocaleString("en-US")} km`,
-        };
+        return formatEffort(row.effort);
     }
   };
 
+  const formatGap = (row: DailyReplayAthlete): string => {
+    const gap = Math.max(0, ladderMap.maxVal - row[ladderMetric]);
+    if (gap === 0) return "—";
+    if (ladderMetric === "distanceKm") return `-${Math.round(gap)}`;
+    if (ladderMetric === "elevationM") return `-${Math.round(gap)}`;
+    if (ladderMetric === "sessions") return `-${gap}`;
+    return `-${formatEffort(gap)}`;
+  };
+
+  const scrollToRace = () => {
+    document.getElementById("effort-race")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <div className="space-y-6">
-      {/* 1. Season Scoreboard */}
-      <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-        <div className="p-5 sm:p-7">
+    <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
+      {/* 1. PUNCHY HERO SCOREBOARD */}
+      <section className="border-b border-[var(--border)]">
+        <div className="px-4 py-5 sm:px-6 sm:py-6">
           {hasTeams ? (
             <>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  {year} Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="h-11 w-[3px] shrink-0"
+                    style={{ backgroundColor: teamAColor }}
+                  />
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-muted)]">{teamALabel}</div>
+                    <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums sm:text-[56px]">
+                      {formatEffort(teamAPts)}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                      {frame?.monthWinsByTeam[teamAId] ?? 0}/{monthsElapsed} mo led
+                    </div>
+                  </div>
                 </div>
-                <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
-                  {leadTeamLabel} +{formatEffort(leadDiff)} effort
+
+                {/* Interactive team-colored lead callout -> scrolls to Effort Race */}
+                <div className="order-3 w-full text-center sm:order-2 sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={scrollToRace}
+                    className="inline-flex items-center gap-2 rounded-[3px] border px-3 py-1.5 text-xs font-bold tabular-nums transition-opacity hover:opacity-85"
+                    style={{
+                      borderColor: `${leadTeamColor}66`,
+                      backgroundColor: `${leadTeamColor}16`,
+                      color: isDark ? "#fafafa" : "#09090b",
+                    }}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: leadTeamColor }}
+                    />
+                    {leadTeamShort} +{formatEffort(leadDiff)}
+                  </button>
+                  <div className="mt-1.5 text-[11px] text-[var(--text-subtle)]">
+                    Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+                  </div>
+                </div>
+
+                <div className="order-2 flex items-center gap-3 text-right sm:order-3">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-muted)]">{teamBLabel}</div>
+                    <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums sm:text-[56px]">
+                      {formatEffort(teamBPts)}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                      {frame?.monthWinsByTeam[teamBId] ?? 0}/{monthsElapsed} mo led
+                    </div>
+                  </div>
+                  <span
+                    className="h-11 w-[3px] shrink-0"
+                    style={{ backgroundColor: teamBColor }}
+                  />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
-                    <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                      {teamALabel}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                    {formatEffort(teamAPts)}
-                  </div>
-                  <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                    {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
-                  </div>
-                </div>
-
-                <div className="min-w-0 text-right">
-                  <div className="inline-flex items-center justify-end gap-2">
-                    <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
-                      {teamBLabel}
-                    </span>
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
-                  </div>
-                  <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                    {formatEffort(teamBPts)}
-                  </div>
-                  <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                    {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
-                  </div>
-                </div>
-              </div>
-
-              {/* 1:1 tug-of-war bar */}
-              <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                <div
-                  className="h-full transition-[width] duration-300"
-                  style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
-                />
-                <div
-                  className="h-full transition-[width] duration-300"
-                  style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
-                />
+              <div className="mt-5">
+                <HeroLeadSparkline replayIndex={replayIndex} season={season} isDark={isDark} />
               </div>
             </>
           ) : (
-            <>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  {year} Individual Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
-                </div>
-                {leaderAthlete && (
-                  <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
-                    #1 {leaderAthlete.name} · {formatEffort(leaderAthlete.effort)}
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className="h-11 w-[3px]" style={{ backgroundColor: teamAColor }} />
+                <div>
+                  <div className="text-xs font-medium text-[var(--text-muted)]">
+                    {year} combined effort
                   </div>
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                  {formatEffort(totalGroupEffort)}
-                </div>
-                <div className="mt-1.5 text-xs tabular-nums text-[var(--text-subtle)]">
-                  {activeAthleteCount} active {activeAthleteCount === 1 ? "athlete" : "athletes"} · Pre-draft individual leaderboard
+                  <div className="font-display text-[44px] font-extrabold leading-none tabular-nums sm:text-[60px]">
+                    {formatEffort(totalGroupEffort)}
+                  </div>
                 </div>
               </div>
-            </>
+              {leaderAthlete && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAthlete(leaderAthlete.name)}
+                  className="inline-flex items-center gap-2 rounded-[3px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-xs font-semibold"
+                >
+                  <AthleteAvatar name={leaderAthlete.name} color={teamAColor} size="sm" />
+                  <span>
+                    #1 {leaderAthlete.name} · {formatEffort(leaderAthlete.effort)}
+                  </span>
+                </button>
+              )}
+            </div>
           )}
+        </div>
 
-          {/* Telemetry rail */}
-          <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-4">
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Distance
-              </div>
-              <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                {Math.round(frame?.distanceKm ?? 0).toLocaleString("en-US")} km
-              </div>
+        {/* Centered 4-stat hairline row — zero filler subtext */}
+        <div className="grid grid-cols-2 divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/55 text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-3 py-3.5">
+            <div className="text-[11px] text-[var(--text-subtle)]">Distance</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">
+              {Math.round(goalStats.totalDist).toLocaleString("en-US")} km
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Moving Time
-              </div>
-              <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                {formatDuration(frame?.timeMin ?? 0)}
-              </div>
+            <div className="text-[10.5px] tabular-nums text-[var(--text-muted)]">
+              {goalStats.pct.toFixed(1)}% of {(season.groupDistanceGoal / 1000).toFixed(0)}k goal
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Elevation
-              </div>
-              <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                {Math.round(frame?.elevationM ?? 0).toLocaleString("en-US")} m
-              </div>
+          </div>
+          <div className="px-3 py-3.5">
+            <div className="text-[11px] text-[var(--text-subtle)]">Moving time</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">
+              {formatDuration(frame?.timeMin ?? 0)}
             </div>
-            <div>
-              <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                Sessions
-              </div>
-              <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                {(frame?.sessions ?? 0).toLocaleString("en-US")}
-              </div>
+          </div>
+          <div className="px-3 py-3.5">
+            <div className="text-[11px] text-[var(--text-subtle)]">Elevation</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">
+              +{Math.round(frame?.elevationM ?? 0).toLocaleString("en-US")} m
+            </div>
+          </div>
+          <div className="px-3 py-3.5">
+            <div className="text-[11px] text-[var(--text-subtle)]">Sessions</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">
+              {(frame?.sessions ?? 0).toLocaleString("en-US")}
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. The Season Swing — Native Interactive SVG */}
-      {hasTeams && (
-        <Card>
-          <div className="mb-2 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
-              <SegmentedControl
-                value={leadMode}
-                onChange={setLeadMode}
-                options={[
-                  { value: "margin", label: "Lead Margin" },
-                  { value: "totals", label: "Cumulative" },
-                ]}
-              />
-            </div>
-            <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-[var(--text-muted)]">
-              {peakBLead && (
-                <span>
-                  Peak {teamBShort} lead:{" "}
-                  <strong className="text-[var(--text)]">
-                    +{formatEffort(peakBLead.margin)}
-                  </strong>{" "}
-                  ({formatDateDisplay(peakBLead.dateStr)})
-                </span>
-              )}
-              {replayIndex.crossoverIdx !== null && (
-                <span>
-                  Flipped:{" "}
-                  <strong className="text-[var(--text)]">
-                    {formatDateDisplay(replayIndex.dates[replayIndex.crossoverIdx])}
-                  </strong>
-                </span>
-              )}
-              {peakALead && (
-                <span>
-                  Peak {teamAShort} lead:{" "}
-                  <strong className="text-[var(--text)]">
-                    +{formatEffort(peakALead.margin)}
-                  </strong>
-                </span>
-              )}
-            </p>
-          </div>
-          <SeasonSwingChart
-            replayIndex={replayIndex}
-            season={season}
-            playDayIdx={safeDayIdx}
-            mode={leadMode}
-            isDark={isDark}
-          />
-        </Card>
-      )}
-
-      {/* 3. FLIP-Animated Ladder + Balanced Right Column (Zero Whitespace) */}
-      <div className="grid items-start gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-7">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text)]">Individual Standings</h2>
-              <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
-                {ladderScope === "year"
-                  ? "Rank change vs 30 days ago · Click a row for profile"
-                  : "Click a row for profile"}
-              </p>
-            </div>
+      {/* 2. FLIP STANDINGS + BALANCED RIGHT RAIL (7/5 flush split) */}
+      <section className="grid grid-cols-1 border-b border-[var(--border)] lg:grid-cols-12 lg:divide-x lg:divide-[var(--border)]">
+        {/* Standings */}
+        <div className="min-w-0 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] px-4 py-3.5 sm:px-6">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Standings</h2>
             <div className="flex flex-wrap items-center gap-2">
               <SegmentedControl
                 value={ladderScope}
@@ -797,7 +729,8 @@ export function SeasonView({
                   {
                     value: "month",
                     label: frame
-                      ? replayIndex.monthStartIndices.find((m) => m.monthNum === frame.monthNum)?.label ?? "Mo"
+                      ? (replayIndex.monthStartIndices.find((m) => m.monthNum === frame.monthNum)
+                          ?.label ?? "Mo")
                       : "Mo",
                   },
                   { value: "30d", label: "30d" },
@@ -817,6 +750,23 @@ export function SeasonView({
             </div>
           </div>
 
+          <div className="grid grid-cols-[44px_minmax(0,1fr)_56px_74px] items-center border-b border-[var(--border)] bg-[var(--bg)]/55 px-4 py-2 text-[11px] font-medium text-[var(--text-subtle)] sm:grid-cols-[46px_164px_minmax(0,1fr)_60px_82px] sm:px-6 xl:grid-cols-[46px_164px_minmax(0,1fr)_68px_60px_82px]">
+            <span>#</span>
+            <span>Athlete</span>
+            <span className="hidden sm:block">Progress</span>
+            <span className="hidden text-center xl:block">Trend</span>
+            <span className="text-right">Gap</span>
+            <span className="text-right">
+              {ladderMetric === "effort"
+                ? "Effort"
+                : ladderMetric === "distanceKm"
+                  ? "Dist"
+                  : ladderMetric === "elevationM"
+                    ? "Elev"
+                    : "Sess"}
+            </span>
+          </div>
+
           <div
             className="relative"
             style={{ height: `${replayIndex.roster.length * ROW_H}px` }}
@@ -826,14 +776,17 @@ export function SeasonView({
               if (!info) return null;
               const { row, rankIdx } = info;
               const color = getTeamColor(row.team, isDark, season);
-              const pct = row[ladderMetric] > 0 ? Math.max(2, (row[ladderMetric] / ladderMap.maxVal) * 100) : 0;
-              const { primary, secondary } = metricLabel(row);
+              const pct =
+                row[ladderMetric] > 0
+                  ? Math.max(2, (row[ladderMetric] / ladderMap.maxVal) * 100)
+                  : 0;
 
-              const showDelta = ladderScope === "year" && ladderMetric === "effort" && safeDayIdx >= 30;
+              const showDelta =
+                ladderScope === "year" && ladderMetric === "effort" && safeDayIdx >= 30;
               const prevRank = prevRankMap.get(row.name);
               const rankDelta = showDelta && prevRank !== undefined ? prevRank - row.rank : 0;
-
               const isMe = Boolean(me && row.name === me);
+
               return (
                 <button
                   key={row.name}
@@ -843,49 +796,48 @@ export function SeasonView({
                     height: `${ROW_H}px`,
                     transform: `translateY(${rankIdx * ROW_H}px)`,
                   }}
-                  className={`group absolute inset-x-0 top-0 grid w-full grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border)] px-1.5 text-left transition-transform duration-300 ease-out hover:bg-[var(--surface-subtle)] sm:grid-cols-[48px_118px_minmax(0,1fr)_72px_92px] ${
-                    isMe ? "rounded-md bg-[var(--surface-subtle)]/90 ring-1 ring-inset ring-[var(--border-strong)]" : ""
+                  className={`group absolute inset-x-0 top-0 grid w-full grid-cols-[44px_minmax(0,1fr)_56px_74px] items-center border-b border-[var(--border)] px-4 text-left transition-transform duration-300 ease-out hover:bg-[var(--surface-hover)] sm:grid-cols-[46px_164px_minmax(0,1fr)_60px_82px] sm:px-6 xl:grid-cols-[46px_164px_minmax(0,1fr)_68px_60px_82px] ${
+                    isMe ? "bg-[var(--surface-subtle)]/80" : ""
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
-                    <span className="text-[var(--text-subtle)]">
+                  <span
+                    className="absolute inset-y-0 left-0 w-[3px]"
+                    style={{ backgroundColor: color }}
+                  />
+                  <div className="flex items-center gap-1 pl-1 text-xs tabular-nums">
+                    <span className="font-semibold text-[var(--text-subtle)]">
                       {String(row.rank).padStart(2, "0")}
                     </span>
                     {rankDelta > 0 && (
-                      <span className="text-[9.5px] font-semibold text-emerald-500">
-                        +{rankDelta}
-                      </span>
+                      <span className="text-[9.5px] font-bold text-emerald-500">+{rankDelta}</span>
                     )}
                     {rankDelta < 0 && (
-                      <span className="text-[9.5px] font-semibold text-rose-500">
-                        {rankDelta}
-                      </span>
+                      <span className="text-[9.5px] font-bold text-rose-500">{rankDelta}</span>
                     )}
                   </div>
 
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="h-3.5 w-[3px] shrink-0 rounded-full"
-                      style={{ backgroundColor: color }}
-                    />
-                    <span className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
+                  <div className="flex min-w-0 items-center gap-2 pr-2">
+                    <AthleteAvatar name={row.name} color={color} size="sm" />
+                    <span className="truncate text-[13px] font-semibold text-[var(--text)] group-hover:underline">
                       {row.name}
                     </span>
                     {isMe && (
-                      <span className="font-mono-num shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1 py-0.5 text-[9px] font-medium uppercase leading-none tracking-wider text-[var(--text-muted)]">
+                      <span className="shrink-0 rounded-[2px] bg-[var(--text)] px-1 py-0.5 text-[8.5px] font-bold uppercase leading-none text-[var(--bg)]">
                         You
                       </span>
                     )}
                   </div>
 
-                  <div className="hidden h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:block">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-300"
-                      style={{ width: `${pct}%`, backgroundColor: color, opacity: 0.85 }}
-                    />
+                  <div className="hidden pr-4 sm:block">
+                    <div className="h-[2.5px] w-full bg-[var(--border)]">
+                      <div
+                        className="h-full transition-[width] duration-300"
+                        style={{ width: `${pct}%`, backgroundColor: color }}
+                      />
+                    </div>
                   </div>
 
-                  <div className="hidden justify-center sm:flex">
+                  <div className="hidden justify-center xl:flex">
                     <MiniSparkline
                       values={sparkMap.get(row.name) ?? []}
                       color={color}
@@ -893,68 +845,71 @@ export function SeasonView({
                     />
                   </div>
 
-                  <div className="text-right tabular-nums">
-                    <div className="text-xs font-semibold text-[var(--text)]">{primary}</div>
-                    <div className="text-[10px] text-[var(--text-subtle)]">{secondary}</div>
+                  <div className="text-right text-[11.5px] tabular-nums text-[var(--text-subtle)]">
+                    {formatGap(row)}
+                  </div>
+
+                  <div className="text-right text-[13px] font-bold tabular-nums text-[var(--text)]">
+                    {formatMetricVal(row)}
                   </div>
                 </button>
               );
             })}
           </div>
-        </Card>
+        </div>
 
-        {/* Right column — 3 tight, high-signal cards balanced to ladder height */}
-        <div className="flex flex-col gap-3.5 lg:col-span-5">
-          {/* 10k Group Goal */}
-          <Card className="space-y-2.5 p-4">
+        {/* Right rail — flush internal hairline panels */}
+        <div className="flex min-w-0 flex-col divide-y divide-[var(--border)] border-t border-[var(--border)] lg:col-span-5 lg:border-t-0">
+          {/* Distance Goal */}
+          <div className="space-y-2.5 px-4 py-4 sm:px-5">
             <div className="flex items-baseline justify-between gap-2">
-              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+              <h3 className="text-sm font-bold tracking-tight text-[var(--text)]">
                 Group Distance Goal
-              </div>
-              <span className="font-mono-num text-xs font-semibold text-[var(--text)]">
+              </h3>
+              <span className="text-xs font-bold tabular-nums text-[var(--text)]">
                 {goalStats.pct.toFixed(1)}%
               </span>
             </div>
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className="text-2xl font-bold tracking-tight tabular-nums text-[var(--text)]">
+              <span className="font-display text-3xl font-extrabold leading-none tabular-nums">
                 {Math.round(goalStats.totalDist).toLocaleString("en-US")} km
               </span>
               <span className="text-xs tabular-nums text-[var(--text-muted)]">
                 / {season.groupDistanceGoal.toLocaleString("en-US")} km
               </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+            <div className="h-2 w-full bg-[var(--surface-subtle)]">
               <div
-                className="h-full rounded-full"
+                className="h-full"
                 style={{
                   width: `${Math.min(100, goalStats.pct)}%`,
-                  backgroundColor: isDark ? "#38bdf8" : "#0284c7",
+                  backgroundColor: isDark ? "#fafafa" : "#09090b",
                 }}
               />
             </div>
-            <div className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+            <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs tabular-nums">
               <div>
-                <div className="text-[var(--text-subtle)]">Daily avg</div>
-                <div className="font-semibold text-[var(--text)]">{goalStats.dailyRate.toFixed(1)} km</div>
+                <div className="text-[11px] text-[var(--text-subtle)]">Daily avg</div>
+                <div className="font-bold text-[var(--text)]">{goalStats.dailyRate.toFixed(1)} km</div>
               </div>
               <div>
-                <div className="text-[var(--text-subtle)]">Projected</div>
-                <div className="font-semibold text-[var(--text)]">
+                <div className="text-[11px] text-[var(--text-subtle)]">Projected</div>
+                <div className="font-bold text-[var(--text)]">
                   {Math.round(goalStats.projected).toLocaleString("en-US")} km
                 </div>
               </div>
               <div>
-                <div className="text-[var(--text-subtle)]">Remaining</div>
-                <div className="font-semibold text-[var(--text)]">
+                <div className="text-[11px] text-[var(--text-subtle)]">Remaining</div>
+                <div className="font-bold text-[var(--text)]">
                   {Math.round(goalStats.remaining).toLocaleString("en-US")} km
                 </div>
               </div>
             </div>
-          </Card>
+          </div>
 
-          {/* Team Roster Share */}
+          {/* Team Breakdown */}
           {hasTeams && (
-            <TeamRosterShareCard
+            <TeamRosterSharePanel
               yearActivities={yearActivities}
               season={season}
               winProb={winProb}
@@ -964,147 +919,119 @@ export function SeasonView({
             />
           )}
 
-          {/* Season Records — compact 2x3 grid */}
-          <Card className="space-y-2.5 p-4">
-            <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+          {/* Season Records — crisp hairline rows (no nested cards) */}
+          <div className="px-4 py-4 sm:px-5">
+            <h3 className="mb-2 text-sm font-bold tracking-tight text-[var(--text)]">
               Season Records
+            </h3>
+            <div className="divide-y divide-[var(--border)] text-[12.5px]">
+              {[
+                records.biggestSession && {
+                  label: "Highest effort",
+                  sub: `${records.biggestSession.name} · ${records.biggestSession.distanceKm.toFixed(1)} km ${records.biggestSession.type}`,
+                  val: formatEffort(records.biggestSession.effort),
+                  onClick: () => onOpenAthlete(records.biggestSession!.name),
+                },
+                records.longestNonRun && {
+                  label: `Longest ${records.longestNonRun.type.toLowerCase()}`,
+                  sub: `${records.longestNonRun.name} · ${formatDateDisplay(records.longestNonRun.dateStr)}`,
+                  val: `${Math.round(records.longestNonRun.distanceKm)} km`,
+                  onClick: () => onOpenAthlete(records.longestNonRun!.name),
+                },
+                records.biggestClimb && {
+                  label: "Most elevation",
+                  sub: `${records.biggestClimb.name} · ${records.biggestClimb.type}`,
+                  val: `+${Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m`,
+                  onClick: () => onOpenAthlete(records.biggestClimb!.name),
+                },
+                records.mostSessions && {
+                  label: "Most sessions",
+                  sub: records.mostSessions.name,
+                  val: `${records.mostSessions.sessions}`,
+                  onClick: () => onOpenAthlete(records.mostSessions!.name),
+                },
+                records.longestDayStreak && {
+                  label: "Longest streak",
+                  sub: records.longestDayStreak.name,
+                  val: `${records.longestDayStreak.days}d`,
+                  onClick: () => onOpenAthlete(records.longestDayStreak!.name),
+                },
+                records.closestRivalry && {
+                  label: "Closest finish",
+                  sub: `${records.closestRivalry.a1.name} vs ${records.closestRivalry.a2.name}`,
+                  val: formatEffort(records.closestRivalry.gap),
+                  onClick: () =>
+                    onOpenMatchup(
+                      records.closestRivalry!.a1.name,
+                      records.closestRivalry!.a2.name,
+                    ),
+                },
+              ]
+                .filter(Boolean)
+                .map((item) => {
+                  const r = item!;
+                  return (
+                    <button
+                      key={r.label}
+                      type="button"
+                      onClick={r.onClick}
+                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[var(--text-muted)]">{r.label}</div>
+                        <div className="truncate text-[11px] text-[var(--text-subtle)]">{r.sub}</div>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1 font-bold tabular-nums text-[var(--text)]">
+                        {r.val}
+                        <ArrowUpRight className="h-3 w-3 text-[var(--text-subtle)]" />
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {records.biggestSession && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAthlete(records.biggestSession!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Highest Effort</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {formatEffort(records.biggestSession.effort)} eff
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.biggestSession.name} · {records.biggestSession.distanceKm.toFixed(1)} km {records.biggestSession.type}
-                  </div>
-                </button>
-              )}
-
-              {records.longestNonRun && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAthlete(records.longestNonRun!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Longest {records.longestNonRun.type}</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {Math.round(records.longestNonRun.distanceKm)} km
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.longestNonRun.name} · {formatDateDisplay(records.longestNonRun.dateStr)}
-                  </div>
-                </button>
-              )}
-
-              {records.biggestClimb && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAthlete(records.biggestClimb!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Most Elevation</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.biggestClimb.name} · {records.biggestClimb.type}
-                  </div>
-                </button>
-              )}
-
-              {records.mostSessions && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAthlete(records.mostSessions!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Most Sessions</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {records.mostSessions.sessions}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.mostSessions.name}
-                    {hasTeams ? ` · ${getTeamLabel(records.mostSessions.team, season)}` : ""}
-                  </div>
-                </button>
-              )}
-
-              {records.longestDayStreak && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAthlete(records.longestDayStreak!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Longest Streak</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {records.longestDayStreak.days} days
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.longestDayStreak.name}
-                    {hasTeams ? ` · ${getTeamLabel(records.longestDayStreak.team, season)}` : ""}
-                  </div>
-                </button>
-              )}
-
-              {records.closestRivalry && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenMatchup(records.closestRivalry!.a1.name, records.closestRivalry!.a2.name)
-                  }
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
-                >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Closest Finish</span>
-                    <ArrowUpRight className="h-3 w-3 opacity-70" />
-                  </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {formatEffort(records.closestRivalry.gap)} gap
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.closestRivalry.a1.name} vs {records.closestRivalry.a2.name}
-                  </div>
-                </button>
-              )}
-            </div>
-          </Card>
+          </div>
         </div>
-      </div>
+      </section>
 
-      {/* 4. Full-Width Activity Matrix (Balance duel + Click-to-Inspect Day) */}
-      <ActivityMatrix
-        yearActivities={yearActivities}
-        season={season}
-        todayStr={todayStr}
-        isDark={isDark}
-        me={me}
-        onOpenAthlete={onOpenAthlete}
-      />
+      {/* 3. Full-Width Effort Race */}
+      {hasTeams && (
+        <section id="effort-race" className="scroll-mt-14 border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Effort Race</h2>
+            <SegmentedControl
+              value={leadMode}
+              onChange={setLeadMode}
+              options={[
+                { value: "margin", label: "Lead Margin" },
+                { value: "totals", label: "Cumulative" },
+              ]}
+            />
+          </div>
+          <SeasonSwingChart
+            replayIndex={replayIndex}
+            season={season}
+            playDayIdx={safeDayIdx}
+            mode={leadMode}
+            isDark={isDark}
+          />
+        </section>
+      )}
 
-      {/* 5. Balanced 2-Column Session Landscape + Weekly Team Rhythm */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-6">
+      {/* 4. Full-Width Activity Matrix */}
+      <section className="border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+        <ActivityMatrix
+          yearActivities={yearActivities}
+          season={season}
+          todayStr={todayStr}
+          isDark={isDark}
+          me={me}
+          onOpenAthlete={onOpenAthlete}
+        />
+      </section>
+
+      {/* 5. Flush 6/6 Split: Session Landscape + By Day of Week */}
+      <section className="grid grid-cols-1 divide-y divide-[var(--border)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        <div className="min-w-0 px-4 py-4 sm:px-6 sm:py-5 lg:col-span-6">
           <SessionLandscape
             yearActivities={yearActivities}
             season={season}
@@ -1114,9 +1041,9 @@ export function SeasonView({
           />
         </div>
         <div className="min-w-0 lg:col-span-6">
-          <WeeklyRhythmCard yearActivities={yearActivities} season={season} isDark={isDark} />
+          <WeeklyRhythmPanel yearActivities={yearActivities} season={season} isDark={isDark} />
         </div>
-      </div>
+      </section>
     </div>
   );
 }

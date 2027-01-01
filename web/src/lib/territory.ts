@@ -55,6 +55,7 @@ export interface TerritoryExplorer {
   activitiesCount: number;
   distanceKm: number;
   centroid: [number, number]; // [lon, lat]
+  primaryBounds: [[number, number], [number, number]] | null;
 }
 
 export interface TerritoryEvent {
@@ -608,6 +609,52 @@ function densestCentroid(pts: Array<[number, number]>): [number, number] {
   return [lonSum / best.length, latSum / best.length];
 }
 
+function densestBounds(
+  pts: Array<[number, number]>,
+): [[number, number], [number, number]] | null {
+  if (pts.length === 0) return null;
+  const buckets = new Map<string, Array<[number, number]>>();
+  for (const pt of pts) {
+    const key = `${Math.floor(pt[1] / 2)}_${Math.floor(pt[0] / 2)}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(pt);
+  }
+  let best: Array<[number, number]> = pts;
+  for (const list of buckets.values()) {
+    if (best === pts || list.length > best.length) {
+      best = list;
+    }
+  }
+  const lons = best.map((p) => p[0]).sort((a, b) => a - b);
+  const lats = best.map((p) => p[1]).sort((a, b) => a - b);
+  const n = best.length;
+  const lo = n >= 20 ? Math.floor(n * 0.03) : 0;
+  const hi = n >= 20 ? Math.max(lo, n - 1 - lo) : n - 1;
+  let minLon = lons[lo];
+  let maxLon = lons[hi];
+  let minLat = lats[lo];
+  let maxLat = lats[hi];
+  const MIN_SPAN = 0.008;
+  if (maxLon - minLon < MIN_SPAN) {
+    const mid = (minLon + maxLon) / 2;
+    minLon = mid - MIN_SPAN / 2;
+    maxLon = mid + MIN_SPAN / 2;
+  }
+  if (maxLat - minLat < MIN_SPAN) {
+    const mid = (minLat + maxLat) / 2;
+    minLat = mid - MIN_SPAN / 2;
+    maxLat = mid + MIN_SPAN / 2;
+  }
+  return [
+    [minLon, minLat],
+    [maxLon, maxLat],
+  ];
+}
+
 interface CellAccumulator {
   h3: string;
   areaKm2: number;
@@ -676,32 +723,36 @@ export function computeTerritoryState(
 
   for (const act of chronological) {
     if (act.coords && act.coords.length >= 2) {
-      totalRouteDistanceKm += act.distanceKm;
+      const inFilter = matchesFilter(act.name, act.team);
+      if (!hasFilter || inFilter) {
+        totalRouteDistanceKm += act.distanceKm;
+      }
       fogRoutes.push({
         name: act.name,
         team: act.team,
         bbox: act.bbox ?? computeCoordsBbox(act.coords),
         coords: act.coords,
       });
-      const inFilter = matchesFilter(act.name, act.team);
-      routeFeatures.push({
-        type: "Feature",
-        properties: {
-          id: act.id,
-          name: act.name,
-          team: act.team,
-          type: act.type,
-          dateStr: act.dateStr,
-          title: act.title ?? "",
-          distanceKm: act.distanceKm,
-          isFilteredOut: hasFilter && !inFilter,
-          isFocused: hasFilter && inFilter,
-        },
-        geometry: {
-          type: "LineString",
-          coordinates: act.coords,
-        },
-      });
+      if (!hasFilter || inFilter) {
+        routeFeatures.push({
+          type: "Feature",
+          properties: {
+            id: act.id,
+            name: act.name,
+            team: act.team,
+            type: act.type,
+            dateStr: act.dateStr,
+            title: act.title ?? "",
+            distanceKm: act.distanceKm,
+            isFilteredOut: false,
+            isFocused: hasFilter && inFilter,
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: act.coords,
+          },
+        });
+      }
     }
 
     const cells = act.h3[resKey] ?? [];
@@ -947,6 +998,7 @@ export function computeTerritoryState(
       activitiesCount: e.activitiesCount,
       distanceKm: Number(e.distanceKm.toFixed(1)),
       centroid: densestCentroid(e.points),
+      primaryBounds: densestBounds(e.points),
     }))
     .sort((a, b) =>
       mode === "heatmap"

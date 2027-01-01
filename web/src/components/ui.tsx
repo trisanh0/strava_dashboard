@@ -1,13 +1,5 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
-
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return (
-    <div className={`min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 ${className}`}>
-      {children}
-    </div>
-  );
-}
 
 export function Select({
   value,
@@ -54,7 +46,7 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-[34px] w-full items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--border-strong)] focus:outline-none"
+        className="inline-flex h-[32px] w-full items-center justify-between gap-2 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--border-strong)] focus:outline-none"
       >
         <span className="flex min-w-0 items-center gap-2 truncate">
           {dotColor && (
@@ -78,7 +70,7 @@ export function Select({
         <ul
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute right-0 top-[calc(100%+4px)] z-50 max-h-64 min-w-[160px] w-full overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
+          className="absolute right-0 top-[calc(100%+4px)] z-50 max-h-64 min-w-[160px] w-full overflow-y-auto rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl"
         >
           {options.map((opt) => {
             const active = opt.value === value;
@@ -90,42 +82,20 @@ export function Select({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-[2px] px-2.5 py-1.5 text-left text-xs transition-colors ${
                     active
-                      ? "bg-[var(--surface-subtle)] font-semibold text-[var(--text)]"
+                      ? "bg-[var(--text)] font-semibold text-[var(--bg)]"
                       : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
                   }`}
                 >
                   <span className="truncate">{opt.label}</span>
-                  {active && <Check className="h-3 w-3 shrink-0 text-[var(--text)]" />}
+                  {active && <Check className="h-3 w-3 shrink-0" />}
                 </button>
               </li>
             );
           })}
         </ul>
       )}
-    </div>
-  );
-}
-
-export function KpiCard({
-  label,
-  value,
-  sublabel,
-}: {
-  label: string;
-  value: string;
-  sublabel?: string;
-}) {
-  return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5">
-      <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-        {label}
-      </div>
-      <div className="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-[var(--text)]">
-        {value}
-      </div>
-      {sublabel && <div className="mt-0.5 text-xs text-[var(--text-muted)]">{sublabel}</div>}
     </div>
   );
 }
@@ -140,18 +110,20 @@ export function SegmentedControl<T extends string>({
   onChange: (next: T) => void;
 }) {
   return (
-    <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
-      {options.map((opt) => {
+    <div className="inline-flex overflow-hidden rounded-[3px] border border-[var(--border)] bg-[var(--bg)]">
+      {options.map((opt, idx) => {
         const active = opt.value === value;
         return (
           <button
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`whitespace-nowrap px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+              idx > 0 ? "border-l border-[var(--border)]" : ""
+            } ${
               active
-                ? "bg-[var(--surface-subtle)] text-[var(--text)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                ? "bg-[var(--text)] text-[var(--bg)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
             }`}
           >
             {opt.label}
@@ -164,7 +136,7 @@ export function SegmentedControl<T extends string>({
 
 export function EmptyState({ message }: { message: string }) {
   return (
-    <div className="flex items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-6 py-10 text-sm text-[var(--text-muted)]">
+    <div className="flex items-center justify-center rounded-[4px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-6 py-10 text-sm text-[var(--text-muted)]">
       {message}
     </div>
   );

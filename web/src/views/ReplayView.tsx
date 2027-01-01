@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, Link2 } from "lucide-react";
 import type * as echarts from "echarts";
+import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EChart, chartThemeColors } from "../components/EChart";
+import { HeroLeadSparkline } from "../components/HeroLeadSparkline";
 import { JourneyMap } from "../components/JourneyMap";
 import { ScaleVisuals } from "../components/ScaleVisuals";
 import { SeasonSwingChart } from "../components/SeasonSwingChart";
-import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
+import { EmptyState, SegmentedControl, Select } from "../components/ui";
 import { ATHLETE_PALETTE, AUCKLAND_COORDS, DISTANCE_LANDMARKS } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import {
@@ -469,18 +471,23 @@ export function ReplayView({
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
   const teamAPts = frame?.teamEffort[teamAId] ?? 0;
   const teamBPts = frame?.teamEffort[teamBId] ?? 0;
-  const totalPts = teamAPts + teamBPts;
-  const teamAPct = totalPts > 0 ? (teamAPts / totalPts) * 100 : 50;
+  const leadTeamId = teamAPts >= teamBPts ? teamAId : teamBId;
+  const leadTeamColor = leadTeamId ? getTeamColor(leadTeamId, isDark, season) : teamAColor;
   const leadTeamLabel = teamAPts >= teamBPts ? teamAShort : teamBShort;
   const leadDiff = Math.abs(teamAPts - teamBPts);
   const monthsElapsed = frame ? frame.monthNum : 12;
   const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
   const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
 
+  const scrollToReviewRace = () => {
+    document.getElementById("review-race")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+    <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-6">
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
           {year} in Review
         </h1>
 
@@ -511,92 +518,96 @@ export function ReplayView({
         <>
           {/* 1. Final Team Scoreboard */}
           {hasTeams && (
-            <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-              <div className="p-5 sm:p-7">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-mono-num text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    {year} Final Team Standings · Through {frame ? formatDateDisplay(frame.dateStr) : String(year)}
-                  </div>
-                  <div className="font-mono-num rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
-                    {leadTeamLabel} +{formatEffort(leadDiff)} effort
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 items-end gap-4 sm:gap-8">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamAColor }} />
-                      <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+            <section className="border-b border-[var(--border)]">
+              <div className="px-4 py-5 sm:px-6 sm:py-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="h-11 w-[3px] shrink-0"
+                      style={{ backgroundColor: teamAColor }}
+                    />
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-muted)]">
                         {teamALabel}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                      {formatEffort(teamAPts)}
-                    </div>
-                    <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                      {frame?.monthWinsByTeam[teamAId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
+                      </div>
+                      <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums text-[var(--text)] sm:text-[56px]">
+                        {formatEffort(teamAPts)}
+                      </div>
+                      <div className="mt-1 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {frame?.monthWinsByTeam[teamAId] ?? 0}/{monthsElapsed} mo led
+                      </div>
                     </div>
                   </div>
 
-                  <div className="min-w-0 text-right">
-                    <div className="inline-flex items-center justify-end gap-2">
-                      <span className="text-sm font-semibold text-[var(--text-muted)] sm:text-base">
+                  <div className="order-3 w-full text-center sm:order-2 sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={scrollToReviewRace}
+                      className="inline-flex items-center gap-2 rounded-[3px] border px-3 py-1.5 text-xs font-bold tabular-nums transition-opacity hover:opacity-85"
+                      style={{
+                        borderColor: `${leadTeamColor}66`,
+                        backgroundColor: `${leadTeamColor}16`,
+                        color: isDark ? "#fafafa" : "#09090b",
+                      }}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: leadTeamColor }}
+                      />
+                      {leadTeamLabel} +{formatEffort(leadDiff)}
+                    </button>
+                    <div className="mt-1.5 text-[11px] text-[var(--text-subtle)]">
+                      Final · {frame ? formatDateDisplay(frame.dateStr) : String(year)}
+                    </div>
+                  </div>
+
+                  <div className="order-2 flex items-center gap-3 text-right sm:order-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-muted)]">
                         {teamBLabel}
-                      </span>
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: teamBColor }} />
+                      </div>
+                      <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums text-[var(--text)] sm:text-[56px]">
+                        {formatEffort(teamBPts)}
+                      </div>
+                      <div className="mt-1 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {frame?.monthWinsByTeam[teamBId] ?? 0}/{monthsElapsed} mo led
+                      </div>
                     </div>
-                    <div className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
-                      {formatEffort(teamBPts)}
-                    </div>
-                    <div className="mt-1 text-xs tabular-nums text-[var(--text-subtle)]">
-                      {frame?.monthWinsByTeam[teamBId] ?? 0} of {monthsElapsed} {monthsElapsed === 1 ? "month" : "months"} led
-                    </div>
+                    <span
+                      className="h-11 w-[3px] shrink-0"
+                      style={{ backgroundColor: teamBColor }}
+                    />
                   </div>
                 </div>
 
-                <div className="mt-5 flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                  <div
-                    className="h-full transition-[width] duration-300"
-                    style={{ width: `${teamAPct}%`, backgroundColor: teamAColor }}
-                  />
-                  <div
-                    className="h-full transition-[width] duration-300"
-                    style={{ width: `${100 - teamAPct}%`, backgroundColor: teamBColor }}
-                  />
+                <div className="mt-5">
+                  <HeroLeadSparkline replayIndex={replayIndex} season={season} isDark={isDark} />
                 </div>
+              </div>
 
-                <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-4">
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Distance
-                    </div>
-                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                      {Math.round(frame?.distanceKm ?? 0).toLocaleString("en-US")} km
-                    </div>
+              <div className="grid grid-cols-2 divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/55 text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                <div className="px-3 py-3.5">
+                  <div className="text-[11px] text-[var(--text-subtle)]">Distance</div>
+                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
+                    {Math.round(frame?.distanceKm ?? 0).toLocaleString("en-US")} km
                   </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Moving Time
-                    </div>
-                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                      {formatDuration(frame?.timeMin ?? 0)}
-                    </div>
+                </div>
+                <div className="px-3 py-3.5">
+                  <div className="text-[11px] text-[var(--text-subtle)]">Moving time</div>
+                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
+                    {formatDuration(frame?.timeMin ?? 0)}
                   </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Elevation
-                    </div>
-                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                      {Math.round(frame?.elevationM ?? 0).toLocaleString("en-US")} m
-                    </div>
+                </div>
+                <div className="px-3 py-3.5">
+                  <div className="text-[11px] text-[var(--text-subtle)]">Elevation</div>
+                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
+                    +{Math.round(frame?.elevationM ?? 0).toLocaleString("en-US")} m
                   </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Sessions
-                    </div>
-                    <div className="mt-0.5 whitespace-nowrap text-lg font-semibold tabular-nums text-[var(--text)]">
-                      {(frame?.sessions ?? 0).toLocaleString("en-US")}
-                    </div>
+                </div>
+                <div className="px-3 py-3.5">
+                  <div className="text-[11px] text-[var(--text-subtle)]">Sessions</div>
+                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
+                    {(frame?.sessions ?? 0).toLocaleString("en-US")}
                   </div>
                 </div>
               </div>
@@ -605,10 +616,15 @@ export function ReplayView({
 
           {/* 2. Effort Race Swing Chart */}
           {hasTeams && replayIndex.dates.length > 0 && (
-            <Card>
+            <section
+              id="review-race"
+              className="scroll-mt-14 border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5"
+            >
               <div className="mb-2 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">Effort Race</h2>
+                  <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
+                    Effort Race
+                  </h2>
                   <SegmentedControl
                     value={leadMode}
                     onChange={setLeadMode}
@@ -653,11 +669,13 @@ export function ReplayView({
                 mode={leadMode}
                 isDark={isDark}
               />
-            </Card>
+            </section>
           )}
 
-          {/* 3. Architectural Podium */}
-          <section className="space-y-4">
+          {/* 3. Architectural Podium + Full Standings */}
+          <section className="space-y-4 border-b border-[var(--border)] px-4 py-5 sm:px-6">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Final Standings</h2>
+
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3 md:items-end">
               {podiumOrder.map((idx) => {
                 const row = top3[idx];
@@ -676,29 +694,26 @@ export function ReplayView({
                       onSelectAthlete(row.name);
                       onSubviewChange("personal");
                     }}
-                    className={`group flex flex-col text-left transition-transform hover:-translate-y-0.5 ${mobileOrder}`}
+                    className={`group flex flex-col justify-between rounded-[4px] border border-[var(--border)] bg-[var(--bg)]/50 p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5 ${podiumHeights[row.rank] ?? ""} ${mobileOrder}`}
+                    style={{ borderTop: `3px solid ${teamColor}` }}
                   >
-                    <div className="mb-2 px-1">
-                      <span className="font-mono-num text-[11px] text-[var(--text-subtle)]">
-                        #{String(row.rank).padStart(2, "0")}
-                      </span>
-                      <div className="text-xl font-bold tracking-tight text-[var(--text)] group-hover:underline">
-                        {row.name}
+                    <div className="flex items-center gap-3">
+                      <AthleteAvatar name={row.name} color={teamColor} size="lg" />
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-semibold tabular-nums text-[var(--text-subtle)]">
+                          #{String(row.rank).padStart(2, "0")}
+                        </span>
+                        <div className="truncate text-lg font-bold leading-tight tracking-tight text-[var(--text)] group-hover:underline">
+                          {row.name}
+                        </div>
                       </div>
                     </div>
-                    <div
-                      className={`flex w-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 ${podiumHeights[row.rank] ?? ""}`}
-                      style={{ borderTop: `3px solid ${teamColor}` }}
-                    >
-                      <div>
-                        <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-4xl">
-                          {formatEffort(row.effort)}
-                        </div>
-                        <div className="font-mono-num mt-0.5 text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                          Effort
-                        </div>
+
+                    <div className="mt-4">
+                      <div className="font-display text-4xl font-extrabold leading-none tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                        {formatEffort(row.effort)}
                       </div>
-                      <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--text-muted)]">
+                      <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--text-muted)]">
                         <span>{Math.round(row.distanceKm).toLocaleString("en-US")} km</span>
                         <span>{row.sessions} sessions</span>
                         <span>{formatDuration(row.timeMin)}</span>
@@ -710,51 +725,59 @@ export function ReplayView({
             </div>
 
             {rest.length > 0 && (
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+              <div className="overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--surface)]">
                 <button
                   type="button"
                   onClick={() => setShowFullStandings((v) => !v)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
                 >
                   <span>Full Standings (4th–{standings.length}th)</span>
-                  {showFullStandings ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  {showFullStandings ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
                 </button>
                 {showFullStandings && (
-                  <div className="divide-y divide-[var(--border)] border-t border-[var(--border)] px-3 py-2 sm:px-4">
+                  <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
                     {rest.map((row) => {
                       const color = getTeamColor(row.team, isDark, season);
-                      const pct = row.effort > 0 ? Math.max(2, (row.effort / maxRestEffort) * 100) : 0;
+                      const pct =
+                        row.effort > 0 ? Math.max(2, (row.effort / maxRestEffort) * 100) : 0;
                       return (
                         <button
                           key={row.name}
                           type="button"
                           onClick={() => onOpenAthlete(row.name)}
-                          className="group grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3 rounded-md px-1.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)] sm:grid-cols-[32px_110px_minmax(0,1fr)_128px]"
+                          className="relative grid w-full grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover)] sm:grid-cols-[36px_164px_minmax(0,1fr)_136px]"
                         >
-                          <span className="font-mono-num text-[11px] text-[var(--text-subtle)]">
-                            #{String(row.rank).padStart(2, "0")}
+                          <span
+                            className="absolute inset-y-0 left-0 w-[3px]"
+                            style={{ backgroundColor: color }}
+                            aria-hidden="true"
+                          />
+                          <span className="pl-1 text-xs font-semibold tabular-nums text-[var(--text-subtle)]">
+                            {String(row.rank).padStart(2, "0")}
                           </span>
                           <span className="flex min-w-0 items-center gap-2">
-                            <span
-                              className="h-3.5 w-[3px] shrink-0 rounded-full"
-                              style={{ backgroundColor: color }}
-                            />
-                            <span className="truncate text-xs font-semibold text-[var(--text)] group-hover:underline">
+                            <AthleteAvatar name={row.name} color={color} size="sm" />
+                            <span className="truncate text-[13px] font-semibold text-[var(--text)]">
                               {row.name}
                             </span>
                           </span>
-                          <div className="hidden h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:block">
+                          <div className="hidden h-[2.5px] w-full bg-[var(--border)] sm:block">
                             <div
-                              className="h-full rounded-full"
-                              style={{ width: `${pct}%`, backgroundColor: color, opacity: 0.85 }}
+                              className="h-full"
+                              style={{ width: `${pct}%`, backgroundColor: color }}
                             />
                           </div>
                           <div className="text-right tabular-nums">
-                            <div className="text-xs font-semibold text-[var(--text)]">
+                            <div className="text-[13px] font-bold text-[var(--text)]">
                               {formatEffort(row.effort)}
                             </div>
                             <div className="text-[10.5px] text-[var(--text-subtle)]">
-                              {Math.round(row.distanceKm).toLocaleString("en-US")} km · {row.sessions} {row.sessions === 1 ? "session" : "sessions"}
+                              {Math.round(row.distanceKm).toLocaleString("en-US")} km ·{" "}
+                              {row.sessions} {row.sessions === 1 ? "session" : "sessions"}
                             </div>
                           </div>
                         </button>
@@ -766,27 +789,28 @@ export function ReplayView({
             )}
           </section>
 
-          {/* 4. Season Records */}
-          <Card className="space-y-3 p-4 sm:p-5">
-            <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+          {/* 4. Season Records — sharp gap-px architectural grid */}
+          <section className="border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+            <h2 className="mb-3 text-sm font-bold tracking-tight text-[var(--text)]">
               Season Records
-            </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            </h2>
+            <div className="grid grid-cols-1 gap-px border border-[var(--border)] bg-[var(--border)] sm:grid-cols-2 lg:grid-cols-3">
               {records.biggestSession && (
                 <button
                   type="button"
                   onClick={() => onOpenAthlete(records.biggestSession!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                  className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Highest Effort</span>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                    <span>Highest effort</span>
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {formatEffort(records.biggestSession.effort)} eff
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                    {formatEffort(records.biggestSession.effort)}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.biggestSession.name} · {records.biggestSession.distanceKm.toFixed(1)} km {records.biggestSession.type}
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
+                    {records.biggestSession.name} · {records.biggestSession.distanceKm.toFixed(1)}{" "}
+                    km {records.biggestSession.type}
                   </div>
                 </button>
               )}
@@ -795,17 +819,18 @@ export function ReplayView({
                 <button
                   type="button"
                   onClick={() => onOpenAthlete(records.longestNonRun!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                  className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Longest {records.longestNonRun.type}</span>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                    <span>Longest {records.longestNonRun.type.toLowerCase()}</span>
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                     {Math.round(records.longestNonRun.distanceKm)} km
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
-                    {records.longestNonRun.name} · {formatDateDisplay(records.longestNonRun.dateStr)}
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
+                    {records.longestNonRun.name} ·{" "}
+                    {formatDateDisplay(records.longestNonRun.dateStr)}
                   </div>
                 </button>
               )}
@@ -814,16 +839,16 @@ export function ReplayView({
                 <button
                   type="button"
                   onClick={() => onOpenAthlete(records.biggestClimb!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                  className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Most Elevation</span>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                    <span>Most elevation</span>
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                    +{Math.round(records.biggestClimb.elevationM).toLocaleString("en-US")} m
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
                     {records.biggestClimb.name} · {records.biggestClimb.type}
                   </div>
                 </button>
@@ -833,16 +858,16 @@ export function ReplayView({
                 <button
                   type="button"
                   onClick={() => onOpenAthlete(records.mostSessions!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                  className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Most Sessions</span>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                    <span>Most sessions</span>
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                     {records.mostSessions.sessions}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
                     {records.mostSessions.name}
                     {hasTeams ? ` · ${getTeamLabel(records.mostSessions.team, season)}` : ""}
                   </div>
@@ -853,16 +878,16 @@ export function ReplayView({
                 <button
                   type="button"
                   onClick={() => onOpenAthlete(records.longestDayStreak!.name)}
-                  className="group rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left transition-colors hover:border-[var(--border-strong)]"
+                  className="group bg-[var(--bg)] p-3.5 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-subtle)]">
-                    <span>Longest Streak</span>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                    <span>Longest streak</span>
                     <ArrowUpRight className="h-3 w-3 opacity-70" />
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {records.longestDayStreak.days} days
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                    {records.longestDayStreak.days}d
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text)]">
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
                     {records.longestDayStreak.name}
                     {hasTeams ? ` · ${getTeamLabel(records.longestDayStreak.team, season)}` : ""}
                   </div>
@@ -870,221 +895,243 @@ export function ReplayView({
               )}
 
               {records.closestRivalry && (
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-left">
-                  <div className="text-[10.5px] text-[var(--text-subtle)]">
-                    Closest Finish
+                <div className="bg-[var(--bg)] p-3.5 text-left">
+                  <div className="text-[11px] text-[var(--text-subtle)]">Closest finish</div>
+                  <div className="font-display mt-1 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                    {formatEffort(records.closestRivalry.gap)}
                   </div>
-                  <div className="mt-1 font-mono-num text-base font-bold text-[var(--text)]">
-                    {formatEffort(records.closestRivalry.gap)} gap
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                  <div className="mt-1 truncate text-[11.5px] text-[var(--text-muted)]">
                     {records.closestRivalry.a1.name} vs {records.closestRivalry.a2.name}
                   </div>
                 </div>
               )}
             </div>
-          </Card>
-
-          {/* 5. Interactive Monthly Winners Breakdown */}
-          <section className="space-y-4">
-            <Card className="p-4 sm:p-5">
-              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                <div>
-                  <span className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    Monthly Team Winners
-                  </span>
-                  <span className="ml-2 text-xs text-[var(--text-muted)]">
-                    Click a month for details
-                  </span>
-                </div>
-                <span className="font-mono-num text-xs text-[var(--text-muted)]">
-                  {Object.entries(teamMonthWins)
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([team, count]) => `${team} ${count}`)
-                    .join(" · ")}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12">
-                {monthlyResults.map((m) => {
-                  const color = m.winner ? getTeamColor(m.winner, isDark, season) : "transparent";
-                  const selected = selectedMonthNum === m.monthNum;
-                  return (
-                    <button
-                      key={m.month}
-                      type="button"
-                      disabled={!m.winner}
-                      onClick={() =>
-                        setSelectedMonthNum((cur) => (cur === m.monthNum ? null : m.monthNum))
-                      }
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors disabled:opacity-40 ${
-                        selected
-                          ? "border-[var(--text)] bg-[var(--surface-hover)]"
-                          : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
-                      }`}
-                      style={{ borderTop: `3px solid ${color}` }}
-                    >
-                      <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                        {m.monthLabel}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs font-semibold text-[var(--text)]">
-                        {m.winner ?? "-"}
-                      </div>
-                      <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
-                        {m.winner ? `+${Math.round(m.margin)}` : ""}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeMonthDetail && (
-                <div className="mt-4 grid gap-4 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4 sm:grid-cols-3">
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      {activeMonthDetail.monthLabel} {year} Score
-                    </div>
-                    <div className="mt-2 space-y-1.5 text-xs tabular-nums">
-                      {activeMonthDetail.teamTotals.map((t) => (
-                        <div key={t.team} className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: getTeamColor(t.team, isDark, season) }}
-                            />
-                            Team {t.team}
-                          </span>
-                          <span className="font-semibold text-[var(--text)]">
-                            {formatEffort(t.effort)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Month Totals
-                    </div>
-                    <div className="mt-2 space-y-1 text-xs tabular-nums text-[var(--text-muted)]">
-                      <div>
-                        Winner margin: <strong className="text-[var(--text)]">+{formatEffort(activeMonthDetail.margin)}</strong>
-                      </div>
-                      <div>
-                        Distance: <strong className="text-[var(--text)]">{Math.round(activeMonthDetail.totalKm).toLocaleString("en-US")} km</strong>
-                      </div>
-                      <div>
-                        Sessions: <strong className="text-[var(--text)]">{activeMonthDetail.totalSessions}</strong>
-                      </div>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                      Top Athletes
-                    </div>
-                    <div className="mt-2 space-y-1 text-xs">
-                      {activeMonthDetail.topAthletes.map((a, i) => (
-                        <button
-                          key={a.name}
-                          type="button"
-                          onClick={() => onOpenAthlete(a.name)}
-                          className="flex w-full items-center justify-between text-left hover:underline"
-                        >
-                          <span className="text-[var(--text)]">
-                            <span className="font-mono-num mr-1.5 text-[var(--text-subtle)]">{i + 1}.</span>
-                            {a.name}
-                          </span>
-                          <span className="font-mono-num font-semibold text-[var(--text)]">
-                            {formatEffort(a.effort)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </Card>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <Card>
-                <div className="mb-2 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  Monthly Group Volume (Effort)
-                </div>
-                <EChart option={monthlyVolOption} height={280} isDark={isDark} />
-              </Card>
-              <Card>
-                <div className="mb-2 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  Effort by Sport (% of Team)
-                </div>
-                <EChart option={sportOption} height={280} isDark={isDark} />
-              </Card>
-            </div>
-
-            <Card className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    Cumulative Rank Progression
-                  </span>
-                  <span className="ml-2 text-xs text-[var(--text-subtle)]">
-                    Click a point for profile
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["All", ...season.teams.map((t) => t.id)].map((opt) => {
-                    const active = bumpFilter === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setBumpFilter(opt)}
-                        className={`rounded-md border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                          active
-                            ? "border-[var(--text)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                            : "border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-                        }`}
-                      >
-                        {opt === "All" ? "All" : getTeamLabel(opt, season)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {rankHistory.athletes.map((a, idx) => {
-                  const color = ATHLETE_PALETTE[idx % ATHLETE_PALETTE.length];
-                  const active = bumpFilter === a.name;
-                  return (
-                    <button
-                      key={a.name}
-                      type="button"
-                      onClick={() => setBumpFilter((cur) => (cur === a.name ? "All" : a.name))}
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                        active
-                          ? "border-[var(--text)] bg-[var(--surface-subtle)] font-semibold text-[var(--text)]"
-                          : "border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-                      }`}
-                    >
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                      {a.name}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <EChart
-                option={rankBumpOption}
-                height={Math.max(320, rankHistory.athletes.length * 30)}
-                isDark={isDark}
-                onPointClick={(p) => {
-                  if (p.seriesName) onOpenAthlete(p.seriesName);
-                }}
-              />
-            </Card>
           </section>
 
-          {/* 6. In Context (least importance, at bottom) */}
-          <section className="space-y-4">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">In Context</h2>
+          {/* 5. Monthly Team Winners (matches MatchupsView gap-px grid) */}
+          <section className="border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
+                  Monthly Team Winners
+                </h2>
+                <span className="text-xs text-[var(--text-subtle)]">
+                  Click a month for details
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums text-[var(--text)]">
+                {Object.entries(teamMonthWins)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([team, count]) => (
+                    <span key={team} className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: getTeamColor(team, isDark, season) }}
+                      />
+                      {team} {count}
+                    </span>
+                  ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12">
+              {monthlyResults.map((m) => {
+                const color = m.winner ? getTeamColor(m.winner, isDark, season) : "transparent";
+                const selected = selectedMonthNum === m.monthNum;
+                return (
+                  <button
+                    key={m.month}
+                    type="button"
+                    disabled={!m.winner}
+                    onClick={() =>
+                      setSelectedMonthNum((cur) => (cur === m.monthNum ? null : m.monthNum))
+                    }
+                    className={`rounded-[3px] border px-2.5 py-2 text-left transition-colors disabled:opacity-40 ${
+                      selected
+                        ? "border-[var(--text)] bg-[var(--surface-hover)]"
+                        : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+                    }`}
+                    style={{ borderTop: `3px solid ${color}` }}
+                  >
+                    <div className="text-[10.5px] font-medium text-[var(--text-subtle)]">
+                      {m.monthLabel}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs font-bold text-[var(--text)]">
+                      {m.winner ?? "—"}
+                    </div>
+                    <div className="text-[10.5px] tabular-nums text-[var(--text-muted)]">
+                      {m.winner ? `+${Math.round(m.margin)}` : ""}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeMonthDetail && (
+              <div className="mt-3 grid divide-y divide-[var(--border)] overflow-hidden rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="p-4">
+                  <div className="text-xs font-semibold text-[var(--text-muted)]">
+                    {activeMonthDetail.monthLabel} {year} score
+                  </div>
+                  <div className="mt-2.5 space-y-1.5 text-xs tabular-nums">
+                    {activeMonthDetail.teamTotals.map((t) => (
+                      <div key={t.team} className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: getTeamColor(t.team, isDark, season) }}
+                          />
+                          {getTeamLabel(t.team, season)}
+                        </span>
+                        <span className="font-bold text-[var(--text)]">
+                          {formatEffort(t.effort)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="p-4">
+                  <div className="text-xs font-semibold text-[var(--text-muted)]">
+                    Month totals
+                  </div>
+                  <div className="mt-2.5 space-y-1 text-xs tabular-nums text-[var(--text-muted)]">
+                    <div>
+                      Winner margin:{" "}
+                      <strong className="text-[var(--text)]">
+                        +{formatEffort(activeMonthDetail.margin)}
+                      </strong>
+                    </div>
+                    <div>
+                      Distance:{" "}
+                      <strong className="text-[var(--text)]">
+                        {Math.round(activeMonthDetail.totalKm).toLocaleString("en-US")} km
+                      </strong>
+                    </div>
+                    <div>
+                      Sessions:{" "}
+                      <strong className="text-[var(--text)]">
+                        {activeMonthDetail.totalSessions}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+                <div className="p-4">
+                  <div className="text-xs font-semibold text-[var(--text-muted)]">
+                    Top athletes
+                  </div>
+                  <div className="mt-2.5 space-y-1.5 text-xs">
+                    {activeMonthDetail.topAthletes.map((a, i) => (
+                      <button
+                        key={a.name}
+                        type="button"
+                        onClick={() => onOpenAthlete(a.name)}
+                        className="flex w-full items-center justify-between gap-2 text-left hover:underline"
+                      >
+                        <span className="flex min-w-0 items-center gap-2 text-[var(--text)]">
+                          <span className="w-3 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                            {i + 1}
+                          </span>
+                          <AthleteAvatar
+                            name={a.name}
+                            color={getTeamColor(a.team, isDark, season)}
+                            size="sm"
+                          />
+                          <span className="truncate font-semibold">{a.name}</span>
+                        </span>
+                        <span className="shrink-0 font-bold tabular-nums text-[var(--text)]">
+                          {formatEffort(a.effort)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 6. Monthly Volume & Effort by Sport — flush 2-col split */}
+          <section className="grid grid-cols-1 divide-y divide-[var(--border)] border-b border-[var(--border)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            <div className="px-4 py-4 sm:px-6 sm:py-5">
+              <h2 className="mb-2 text-sm font-bold tracking-tight text-[var(--text)]">
+                Monthly Effort
+              </h2>
+              <EChart option={monthlyVolOption} height={280} isDark={isDark} />
+            </div>
+            <div className="px-4 py-4 sm:px-6 sm:py-5">
+              <h2 className="mb-2 text-sm font-bold tracking-tight text-[var(--text)]">
+                Effort by Sport (% of Team)
+              </h2>
+              <EChart option={sportOption} height={280} isDark={isDark} />
+            </div>
+          </section>
+
+          {/* 7. Cumulative Rank Progression */}
+          <section className="space-y-3 border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
+                  Cumulative Rank Progression
+                </h2>
+                <span className="text-xs text-[var(--text-subtle)]">
+                  Click a point for profile
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {["All", ...season.teams.map((t) => t.id)].map((opt) => {
+                  const active = bumpFilter === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setBumpFilter(opt)}
+                      className={`rounded-[3px] border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                          : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {opt === "All" ? "All" : getTeamLabel(opt, season)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {rankHistory.athletes.map((a, idx) => {
+                const color = ATHLETE_PALETTE[idx % ATHLETE_PALETTE.length];
+                const active = bumpFilter === a.name;
+                return (
+                  <button
+                    key={a.name}
+                    type="button"
+                    onClick={() => setBumpFilter((cur) => (cur === a.name ? "All" : a.name))}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "border-[var(--text)] bg-[var(--text)] font-semibold text-[var(--bg)]"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                    {a.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <EChart
+              option={rankBumpOption}
+              height={Math.max(320, rankHistory.athletes.length * 30)}
+              isDark={isDark}
+              onPointClick={(p) => {
+                if (p.seriesName) onOpenAthlete(p.seriesName);
+              }}
+            />
+          </section>
+
+          {/* 8. In Context */}
+          <section className="space-y-4 px-4 py-5 sm:px-6">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">In Context</h2>
             <JourneyMap
               milestones={journey}
               isDark={isDark}
@@ -1093,29 +1140,30 @@ export function ReplayView({
             />
 
             {/* Interactive 5-stop Route Milestone Bar */}
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--bg)]/45">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                 <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    Distance Milestones
+                  <span className="text-xs font-semibold text-[var(--text)]">
+                    Distance milestones
                   </span>
                   <span className="text-[11px] text-[var(--text-subtle)]">
                     Click a stop to zoom
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="font-mono-num rounded bg-[var(--accent-sky)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-sky)]">
+                  <span className="rounded-[2px] bg-[var(--accent-sky)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-sky)]">
                     {Math.round(totalKm).toLocaleString("en-US")} km
                   </span>
                   <span className="text-[var(--text-muted)]">
-                    {Math.min(100, pinPct).toFixed(1)}% to {routeStops[routeStops.length - 1]?.name}
+                    {Math.min(100, pinPct).toFixed(1)}% to{" "}
+                    {routeStops[routeStops.length - 1]?.name}
                   </span>
                 </div>
               </div>
 
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+              <div className="mx-4 mb-3.5 h-1.5 bg-[var(--surface-subtle)]">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
+                  className="h-full transition-all duration-500"
                   style={{
                     width: `${pinPct}%`,
                     backgroundColor: isDark ? "#38bdf8" : "#0284c7",
@@ -1123,7 +1171,7 @@ export function ReplayView({
                 />
               </div>
 
-              <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-px border-t border-[var(--border)] bg-[var(--border)] sm:grid-cols-5">
                 {routeStops.map((stop) => {
                   const reachedStop = totalKm >= stop.km;
                   const crossDate = crossingDates[stop.name];
@@ -1139,23 +1187,23 @@ export function ReplayView({
                             : { name: stop.name, lon: stop.lon, lat: stop.lat },
                         )
                       }
-                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                      className={`px-3 py-2.5 text-left transition-colors ${
                         isFocused
-                          ? "border-[var(--accent-sky)] bg-[var(--surface-hover)]"
-                          : "border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]"
+                          ? "bg-[var(--surface-hover)] ring-1 ring-inset ring-[var(--accent-sky)]"
+                          : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`h-2 w-2 shrink-0 rounded-full ${
-                            reachedStop ? "bg-[var(--accent-sky)]" : "bg-slate-500/50"
+                            reachedStop ? "bg-[var(--accent-sky)]" : "bg-zinc-500/40"
                           }`}
                         />
                         <span className="truncate text-xs font-semibold text-[var(--text)]">
                           {stop.name}
                         </span>
                       </div>
-                      <div className="font-mono-num mt-0.5 text-[10.5px] text-[var(--text-subtle)]">
+                      <div className="mt-0.5 text-[10.5px] tabular-nums text-[var(--text-subtle)]">
                         {stop.km.toLocaleString("en-US")} km
                         {crossDate
                           ? ` · ${formatDateDisplay(crossDate).replace(/, \d{4}$/, "")}`
@@ -1167,182 +1215,211 @@ export function ReplayView({
               </div>
             </div>
 
-            <ScaleVisuals totalElevationM={totalElevationM} totalTimeMin={totalTimeMin} isDark={isDark} />
+            <ScaleVisuals
+              totalElevationM={totalElevationM}
+              totalTimeMin={totalTimeMin}
+              isDark={isDark}
+            />
           </section>
         </>
       ) : (
         wrapped && (
-          <div className="mx-auto max-w-xl space-y-3">
-            <div
-              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6"
-              style={{ borderTop: `4px solid ${getTeamColor(wrapped.team, isDark, season)}` }}
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-                    {wrapped.year} Year in Review
-                  </div>
-                  <h2 className="mt-1 text-3xl font-bold tracking-tight text-[var(--text)]">
-                    {wrapped.name}
-                  </h2>
-                  <div className="mt-1 text-xs text-[var(--text-muted)]">
-                    Team {wrapped.team} · {wrapped.teamSharePct.toFixed(1)}% of team effort
-                  </div>
-                </div>
-                <div
-                  className="font-mono-num shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold text-[var(--text)]"
-                  style={{ border: `1.5px solid ${getTeamColor(wrapped.team, isDark, season)}` }}
-                >
-                  #{wrapped.rank} / {wrapped.totalAthletes}
-                </div>
-              </div>
-
-              <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Effort</div>
-                  <div className="mt-1 whitespace-nowrap text-base font-bold tabular-nums text-[var(--text)] sm:text-lg">
-                    {formatEffort(wrapped.effort)}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Distance</div>
-                  <div className="mt-1 whitespace-nowrap text-base font-bold tabular-nums text-[var(--text)] sm:text-lg">
-                    {formatEffort(wrapped.distanceKm)} km
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Time</div>
-                  <div className="mt-1 whitespace-nowrap text-base font-bold tabular-nums text-[var(--text)] sm:text-lg">
-                    {formatDuration(wrapped.timeMin)}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Elevation</div>
-                  <div className="mt-1 whitespace-nowrap text-base font-bold tabular-nums text-[var(--text)] sm:text-lg">
-                    {Math.round(wrapped.elevationM).toLocaleString("en-US")} m
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Top Sport</div>
-                  <div className="mt-1 text-sm font-semibold text-[var(--text)]">
-                    {wrapped.signatureSport
-                      ? `${wrapped.signatureSport.type} (${Math.round(wrapped.signatureSport.sharePct)}%)`
-                      : "-"}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Best Month</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--text)]">
-                    {wrapped.peakMonth
-                      ? `${wrapped.peakMonth.monthLabel} (${formatEffort(wrapped.peakMonth.effort)})`
-                      : "-"}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Favorite Day</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--text)]">
-                    {wrapped.favoriteDay
-                      ? `${wrapped.favoriteDay.day} (${wrapped.favoriteDay.sessions})`
-                      : "-"}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Closest Rival</div>
-                  <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--text)]">
-                    {wrapped.closestRival
-                      ? `${wrapped.closestRival.name} (${wrapped.closestRival.gap >= 0 ? "+" : "-"}${formatEffort(Math.abs(wrapped.closestRival.gap))})`
-                      : "-"}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-6">
-                <div className="mb-1 font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  Monthly Effort
-                </div>
-                <EChart key={activeAthlete} option={personalMonthlyOption} height={148} isDark={isDark} />
-              </div>
-
-              {/* 52-week activity fingerprint strip */}
-              <div className="mt-4">
-                <div className="mb-1.5 flex items-center justify-between font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-                  <span>Weekly Activity</span>
-                  <span>W1 – W{wrapped.weeklyEffort.length}</span>
-                </div>
-                {(() => {
-                  const maxWk = Math.max(...wrapped.weeklyEffort, 1);
-                  const teamColor = getTeamColor(wrapped.team, isDark, season);
-                  const idleColor = isDark ? "#151a23" : "#edf0f5";
-                  return (
-                    <div
-                      className="grid gap-[2px]"
-                      style={{
-                        gridTemplateColumns: `repeat(${wrapped.weeklyEffort.length}, minmax(0, 1fr))`,
-                      }}
-                      role="img"
-                      aria-label="52-week effort fingerprint"
-                    >
-                      {wrapped.weeklyEffort.map((eff, idx) => {
-                        const opacity = eff <= 0 ? 1 : Math.max(0.24, Math.min(1, eff / maxWk));
-                        return (
-                          <div
-                            key={idx}
-                            title={`Week ${idx + 1}: ${eff.toFixed(1)} effort`}
-                            className="h-3.5 rounded-[2px]"
-                            style={{
-                              backgroundColor: eff <= 0 ? idleColor : teamColor,
-                              opacity,
-                            }}
-                          />
-                        );
-                      })}
+          <div className="px-4 py-5 sm:px-6">
+            <div className="mx-auto max-w-xl space-y-3">
+              <div
+                className="overflow-hidden rounded-[4px] border border-[var(--border)] bg-[var(--bg)]/40"
+                style={{ borderTop: `3px solid ${getTeamColor(wrapped.team, isDark, season)}` }}
+              >
+                <div className="flex items-center justify-between gap-4 p-5 sm:p-6">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <AthleteAvatar
+                      name={wrapped.name}
+                      color={getTeamColor(wrapped.team, isDark, season)}
+                      size="lg"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs text-[var(--text-subtle)]">
+                        {wrapped.year} recap
+                      </div>
+                      <h2 className="truncate text-2xl font-bold tracking-tight text-[var(--text)] sm:text-3xl">
+                        {wrapped.name}
+                      </h2>
+                      <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {getTeamLabel(wrapped.team, season)} · {wrapped.teamSharePct.toFixed(1)}% of
+                        team
+                      </div>
                     </div>
-                  );
-                })()}
+                  </div>
+                  <div
+                    className="shrink-0 rounded-[3px] border px-2.5 py-1 text-xs font-bold tabular-nums text-[var(--text)]"
+                    style={{ borderColor: getTeamColor(wrapped.team, isDark, season) }}
+                  >
+                    #{wrapped.rank} / {wrapped.totalAthletes}
+                  </div>
+                </div>
+
+                {/* Primary 4-stat hairline strip */}
+                <div className="grid grid-cols-2 divide-y divide-[var(--border)] border-y border-[var(--border)] bg-[var(--surface)] text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                  <div className="px-2 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Effort</div>
+                    <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                      {formatEffort(wrapped.effort)}
+                    </div>
+                  </div>
+                  <div className="px-2 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Distance</div>
+                    <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                      {formatEffort(wrapped.distanceKm)} km
+                    </div>
+                  </div>
+                  <div className="px-2 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Time</div>
+                    <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                      {formatDuration(wrapped.timeMin)}
+                    </div>
+                  </div>
+                  <div className="px-2 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Elevation</div>
+                    <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                      +{Math.round(wrapped.elevationM).toLocaleString("en-US")} m
+                    </div>
+                  </div>
+                </div>
+
+                {/* Secondary 4-stat hairline strip */}
+                <div className="grid grid-cols-2 divide-y divide-[var(--border)] border-b border-[var(--border)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                  <div className="px-3 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Top sport</div>
+                    <div className="mt-0.5 truncate text-xs font-bold text-[var(--text)]">
+                      {wrapped.signatureSport
+                        ? `${wrapped.signatureSport.type} (${Math.round(wrapped.signatureSport.sharePct)}%)`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="px-3 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Best month</div>
+                    <div className="mt-0.5 truncate text-xs font-bold tabular-nums text-[var(--text)]">
+                      {wrapped.peakMonth
+                        ? `${wrapped.peakMonth.monthLabel} (${formatEffort(wrapped.peakMonth.effort)})`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="px-3 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Favorite day</div>
+                    <div className="mt-0.5 truncate text-xs font-bold tabular-nums text-[var(--text)]">
+                      {wrapped.favoriteDay
+                        ? `${wrapped.favoriteDay.day} (${wrapped.favoriteDay.sessions})`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="px-3 py-3">
+                    <div className="text-[11px] text-[var(--text-subtle)]">Closest rival</div>
+                    <div className="mt-0.5 truncate text-xs font-bold tabular-nums text-[var(--text)]">
+                      {wrapped.closestRival
+                        ? `${wrapped.closestRival.name} (${wrapped.closestRival.gap >= 0 ? "+" : "-"}${formatEffort(Math.abs(wrapped.closestRival.gap))})`
+                        : "—"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-5 sm:p-6">
+                  <div className="mb-1 text-xs font-semibold text-[var(--text-muted)]">
+                    Monthly effort
+                  </div>
+                  <EChart
+                    key={activeAthlete}
+                    option={personalMonthlyOption}
+                    height={148}
+                    isDark={isDark}
+                  />
+
+                  <div className="mt-4">
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                      <span>Weekly activity</span>
+                      <span className="tabular-nums">W1–W{wrapped.weeklyEffort.length}</span>
+                    </div>
+                    {(() => {
+                      const maxWk = Math.max(...wrapped.weeklyEffort, 1);
+                      const teamColor = getTeamColor(wrapped.team, isDark, season);
+                      const idleColor = isDark ? "#1a1a1f" : "#efeff2";
+                      return (
+                        <div
+                          className="grid gap-[2px]"
+                          style={{
+                            gridTemplateColumns: `repeat(${wrapped.weeklyEffort.length}, minmax(0, 1fr))`,
+                          }}
+                          role="img"
+                          aria-label="52-week effort fingerprint"
+                        >
+                          {wrapped.weeklyEffort.map((eff, idx) => {
+                            const opacity =
+                              eff <= 0 ? 1 : Math.max(0.24, Math.min(1, eff / maxWk));
+                            return (
+                              <div
+                                key={idx}
+                                title={`Week ${idx + 1}: ${eff.toFixed(1)} effort`}
+                                className="h-3.5 rounded-[1px]"
+                                style={{
+                                  backgroundColor: eff <= 0 ? idleColor : teamColor,
+                                  opacity,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-3 divide-x divide-[var(--border)] border-t border-[var(--border)] pt-4 text-center">
+                    <div>
+                      <div className="text-[11px] text-[var(--text-subtle)]">Sessions</div>
+                      <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                        {wrapped.sessions}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[var(--text-subtle)]">Active days</div>
+                      <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                        {wrapped.activeDays}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[var(--text-subtle)]">Active weeks</div>
+                      <div className="font-display mt-0.5 text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                        {wrapped.activeWeeks} / 52
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-4 border-t border-[var(--border)] pt-4">
-                <div>
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Sessions</div>
-                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
-                    {wrapped.sessions}
-                  </div>
-                </div>
-                <div>
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Active Days</div>
-                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
-                    {wrapped.activeDays}
-                  </div>
-                </div>
-                <div>
-                  <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Active Weeks</div>
-                  <div className="mt-0.5 text-lg font-bold tabular-nums text-[var(--text)]">
-                    {wrapped.activeWeeks} / 52
-                  </div>
-                </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[3px] bg-[var(--text)] px-4 text-xs font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
+                >
+                  {copiedSummary ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedSummary ? "Copied!" : "Copy Summary"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface-subtle)]"
+                >
+                  {copiedLink ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Link2 className="h-3.5 w-3.5" />
+                  )}
+                  {copiedLink ? "Link copied" : "Copy Direct Link"}
+                </button>
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={handleCopySummary}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
-              >
-                {copiedSummary ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedSummary ? "Copied to clipboard!" : "Copy Summary"}
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
-              >
-                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Link2 className="h-3.5 w-3.5" />}
-                {copiedLink ? "Link copied" : "Copy Direct Link"}
-              </button>
             </div>
           </div>
         )

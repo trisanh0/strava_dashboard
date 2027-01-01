@@ -37,7 +37,7 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
       onClick={onClose}
     >
       <div
-        className="animate-modal-pop relative max-h-[85vh] max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-6"
+        className="animate-modal-pop relative max-h-[85vh] max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -48,7 +48,7 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close help"
-            className="rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+            className="rounded-[3px] p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -56,14 +56,14 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
 
         <div className="mt-4 space-y-5 text-sm leading-relaxed text-[var(--text-muted)]">
           <section className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text)]">
+            <h3 className="text-xs font-bold text-[var(--text)]">
               Territory
             </h3>
             <p>
               Each GPS route marks small hexes on the map. Every calendar month is one round.
               The team with more hexes at the end of the month wins 1 monthly point.
             </p>
-            <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs">
+            <div className="space-y-2 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
               <div>
                 <p className="font-semibold text-[var(--text)]">Most visits (default)</p>
                 <p className="mt-0.5">
@@ -93,7 +93,7 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
           </section>
 
           <section className="space-y-1.5 border-t border-[var(--border)] pt-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text)]">
+            <h3 className="text-xs font-bold text-[var(--text)]">
               Heatmap
             </h3>
             <p>
@@ -103,7 +103,7 @@ export function MapHelpModal({ open, onClose, season }: MapHelpModalProps) {
           </section>
 
           <section className="space-y-1.5 border-t border-[var(--border)] pt-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text)]">
+            <h3 className="text-xs font-bold text-[var(--text)]">
               Fog of World
             </h3>
             <p>

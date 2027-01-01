@@ -127,13 +127,13 @@ export function RouteMiniMap({
 
   if (!mapData) return null;
 
-  const gridLine = isDark ? "rgba(255,255,255,0.045)" : "rgba(15,23,42,0.055)";
-  const ringFill = isDark ? "#0f1218" : "#ffffff";
+  const gridLine = isDark ? "rgba(255,255,255,0.045)" : "rgba(9,9,11,0.055)";
+  const ringFill = isDark ? "#121215" : "#ffffff";
 
   return (
     <div
       ref={containerRef}
-      className={`relative overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] ${className}`}
+      className={`relative overflow-hidden rounded-[2px] border border-[var(--border)] bg-[var(--surface-subtle)] ${className}`}
       style={{
         height,
         backgroundImage: `linear-gradient(to right, ${gridLine} 1px, transparent 1px), linear-gradient(to bottom, ${gridLine} 1px, transparent 1px)`,

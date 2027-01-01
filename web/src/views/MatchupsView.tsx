@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import type * as echarts from "echarts";
+import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EChart, chartThemeColors } from "../components/EChart";
-import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
+import { EmptyState, SegmentedControl, Select } from "../components/ui";
 import type { Activity } from "../lib/data";
 import {
   computeCumulativeRace,
@@ -454,9 +455,9 @@ export function MatchupsView({
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
+    <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-6">
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
           Head-to-Head
         </h1>
 
@@ -469,10 +470,10 @@ export function MatchupsView({
                 key={p.label}
                 type="button"
                 onClick={() => onChangeAthletes(p.a1, p.a2)}
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-[3px] border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   active
-                    ? "border-[var(--text)] bg-[var(--surface-subtle)] text-[var(--text)]"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                    ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                    : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                 }`}
                 title={p.sub}
               >
@@ -484,7 +485,7 @@ export function MatchupsView({
       </div>
 
       {/* Hero Matchup Scoreboard */}
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
+      <div className="border-b border-[var(--border)] px-4 py-5 sm:px-6 sm:py-6">
         <div className="grid items-center gap-5 md:grid-cols-3">
           <div className="min-w-0">
             <Select
@@ -495,32 +496,43 @@ export function MatchupsView({
               className="w-full"
               options={standings.map((s) => ({
                 value: s.name,
-                label: `#${s.rank} ${s.name} (Team ${s.team})`,
+                label: `#${s.rank} ${s.name}`,
               }))}
             />
             <button
               type="button"
               onClick={() => onOpenAthlete(a1)}
-              className="mt-3 block text-left"
+              className="mt-3 flex items-center gap-3 text-left"
             >
-              <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-4xl">
-                {formatEffort(row1.effort)}
-              </div>
-              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)] hover:underline">
-                View profile
+              <AthleteAvatar name={a1} color={color1} size="lg" />
+              <div>
+                <div className="font-display text-4xl font-extrabold leading-none tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                  {formatEffort(row1.effort)}
+                </div>
+                <div className="mt-0.5 text-[11px] font-medium text-[var(--text-subtle)] hover:underline">
+                  View profile
+                </div>
               </div>
             </button>
           </div>
 
           <div className="text-center">
-            <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
-              Effort Lead
-            </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-[var(--text)]">
+            <div className="text-[11px] text-[var(--text-subtle)]">Effort lead</div>
+            <div
+              className="mt-1 inline-flex items-center gap-2 rounded-[3px] border px-3 py-1.5 text-sm font-bold tabular-nums"
+              style={{
+                borderColor: `${diff >= 0 ? color1 : color2}66`,
+                backgroundColor: `${diff >= 0 ? color1 : color2}16`,
+              }}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: Math.abs(diff) < 0.05 ? "#71717a" : diff > 0 ? color1 : color2 }}
+              />
               {leaderText}
             </div>
-            <div className="font-mono-num mt-1 text-xs text-[var(--text-muted)]">
-              Months: {monthly.wins1} – {monthly.wins2}
+            <div className="mt-1.5 text-xs tabular-nums text-[var(--text-muted)]">
+              Months {monthly.wins1}–{monthly.wins2}
               {monthly.ties > 0 ? ` (${monthly.ties} tied)` : ""}
             </div>
           </div>
@@ -534,19 +546,22 @@ export function MatchupsView({
               className="w-full"
               options={standings.map((s) => ({
                 value: s.name,
-                label: `#${s.rank} ${s.name} (Team ${s.team})`,
+                label: `#${s.rank} ${s.name}`,
               }))}
             />
             <button
               type="button"
               onClick={() => onOpenAthlete(a2)}
-              className="mt-3 inline-block md:text-right"
+              className="mt-3 flex items-center gap-3 text-left md:ml-auto md:flex-row-reverse md:text-right"
             >
-              <div className="text-3xl font-bold tracking-tight tabular-nums text-[var(--text)] sm:text-4xl">
-                {formatEffort(row2.effort)}
-              </div>
-              <div className="font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)] hover:underline">
-                View profile
+              <AthleteAvatar name={a2} color={color2} size="lg" />
+              <div>
+                <div className="font-display text-4xl font-extrabold leading-none tracking-tight tabular-nums text-[var(--text)] sm:text-5xl">
+                  {formatEffort(row2.effort)}
+                </div>
+                <div className="mt-0.5 text-[11px] font-medium text-[var(--text-subtle)] hover:underline">
+                  View profile
+                </div>
               </div>
             </button>
           </div>
@@ -554,10 +569,10 @@ export function MatchupsView({
       </div>
 
       {/* Gap / Race Chart */}
-      <Card>
+      <div className="border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
         <div className="mb-3 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--text)]">
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
               {chartMode === "gap" ? "Effort Gap" : "Cumulative Effort Race"}
             </h2>
             <SegmentedControl
@@ -573,14 +588,18 @@ export function MatchupsView({
             {leadStats.peakA1Lead && (
               <span>
                 Peak {a1} lead:{" "}
-                <strong className="text-[var(--text)]">+{formatEffort(leadStats.peakA1Lead.margin)}</strong>{" "}
+                <strong className="text-[var(--text)]">
+                  +{formatEffort(leadStats.peakA1Lead.margin)}
+                </strong>{" "}
                 ({formatDateDisplay(leadStats.peakA1Lead.dateStr)})
               </span>
             )}
             {leadStats.peakA2Lead && (
               <span>
                 Peak {a2} lead:{" "}
-                <strong className="text-[var(--text)]">+{formatEffort(leadStats.peakA2Lead.margin)}</strong>{" "}
+                <strong className="text-[var(--text)]">
+                  +{formatEffort(leadStats.peakA2Lead.margin)}
+                </strong>{" "}
                 ({formatDateDisplay(leadStats.peakA2Lead.dateStr)})
               </span>
             )}
@@ -591,59 +610,61 @@ export function MatchupsView({
           </p>
         </div>
         <EChart option={raceOption} height={290} isDark={isDark} />
-      </Card>
+      </div>
 
       {/* 12-Month Scorestrip */}
-      <Card className="p-4 sm:p-5">
-        <div className="mb-3 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
-          Monthly Results
-        </div>
+      <div className="border-b border-[var(--border)] px-4 py-4 sm:px-6 sm:py-5">
+        <h2 className="mb-3 text-sm font-bold tracking-tight text-[var(--text)]">Monthly Results</h2>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-12">
           {monthly.months.map((m) => {
             const border =
-              m.winner === a1 ? color1 : m.winner === a2 ? color2 : "rgba(148,163,184,0.35)";
+              m.winner === a1 ? color1 : m.winner === a2 ? color2 : "rgba(113,113,122,0.35)";
             const margin = Math.abs(m.a1Effort - m.a2Effort);
             return (
               <div
                 key={m.month}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2"
+                className="rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2"
                 style={{ borderTop: `3px solid ${border}` }}
               >
-                <div className="font-mono-num text-[10px] uppercase tracking-wider text-[var(--text-subtle)]">
+                <div className="text-[10.5px] font-medium text-[var(--text-subtle)]">
                   {m.monthLabel}
                 </div>
-                <div className="mt-0.5 truncate text-xs font-semibold text-[var(--text)]">
+                <div className="mt-0.5 truncate text-xs font-bold text-[var(--text)]">
                   {m.winner}
                 </div>
-                <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                <div className="text-[10.5px] tabular-nums text-[var(--text-muted)]">
                   {m.winner === "Tie" ? "0" : `+${Math.round(margin)}`}
                 </div>
               </div>
             );
           })}
         </div>
-      </Card>
+      </div>
 
-      {/* Bottom Bento: Butterfly + Tale of the Tape */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <div className="mb-2 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+      {/* Bottom flush split: Butterfly + Tale of the Tape */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--border)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div className="px-4 py-4 sm:px-6 sm:py-5">
+          <h2 className="mb-2 text-sm font-bold tracking-tight text-[var(--text)]">
             Effort by Sport
-          </div>
+          </h2>
           {sportCompare.length === 0 ? (
             <EmptyState message="No positive-effort sports logged." />
           ) : (
-            <EChart option={butterflyOption} height={Math.max(220, sportCompare.length * 40)} isDark={isDark} />
+            <EChart
+              option={butterflyOption}
+              height={Math.max(220, sportCompare.length * 40)}
+              isDark={isDark}
+            />
           )}
-        </Card>
+        </div>
 
-        <Card className="overflow-x-auto">
-          <div className="mb-3 font-mono-num text-[10.5px] uppercase tracking-wider text-[var(--text-subtle)]">
+        <div className="overflow-x-auto px-4 py-4 sm:px-6 sm:py-5">
+          <h2 className="mb-3 text-sm font-bold tracking-tight text-[var(--text)]">
             Totals &amp; Averages
-          </div>
-          <table className="w-full min-w-[340px] text-xs">
+          </h2>
+          <table className="w-full min-w-[300px] text-xs">
             <thead>
-              <tr className="border-b border-[var(--border)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-subtle)]">
+              <tr className="border-b border-[var(--border)] text-[11px] font-semibold text-[var(--text-subtle)]">
                 <th className="py-2 text-right" style={{ color: color1 }}>
                   {a1}
                 </th>
@@ -675,7 +696,7 @@ export function MatchupsView({
               ))}
             </tbody>
           </table>
-        </Card>
+        </div>
       </div>
     </div>
   );

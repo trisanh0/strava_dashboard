@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { Card, EmptyState, SegmentedControl, Select } from "../components/ui";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, MapPin, Search } from "lucide-react";
+import { AthleteAvatar } from "../components/AthleteAvatar";
+import { EmptyState, SegmentedControl, Select } from "../components/ui";
 import { MONTH_SHORT } from "../lib/constants";
 import type { Activity } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../lib/metrics";
+import {
+  type LightRouteActivity,
+  loadLightRoutes,
+  matchActivityToRoute,
+} from "../lib/polyline";
 import { type SeasonConfig, getTeamColor } from "../lib/seasons";
 
 interface LogViewProps {
@@ -11,13 +17,23 @@ interface LogViewProps {
   season: SeasonConfig;
   isDark: boolean;
   me?: string | null;
+  refreshNonce?: number;
   onOpenAthlete: (athlete: string) => void;
+  onSelectActivity?: (activity: Activity, route: LightRouteActivity | null) => void;
 }
 
 type SortKey = "dateStr" | "distanceKm" | "timeMin" | "pace" | "elevationM" | "effort";
 const PAGE_SIZE = 25;
 
-export function LogView({ yearActivities, season, isDark, me = null, onOpenAthlete }: LogViewProps) {
+export function LogView({
+  yearActivities,
+  season,
+  isDark,
+  me = null,
+  refreshNonce = 0,
+  onOpenAthlete,
+  onSelectActivity,
+}: LogViewProps) {
   const [query, setQuery] = useState("");
   const [scopeFilter, setScopeFilter] = useState<string>("All");
   const [sportFilter, setSportFilter] = useState("All");
@@ -25,6 +41,17 @@ export function LogView({ yearActivities, season, isDark, me = null, onOpenAthle
   const [sortKey, setSortKey] = useState<SortKey>("dateStr");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
+  const [lightRoutes, setLightRoutes] = useState<LightRouteActivity[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadLightRoutes(season.year, refreshNonce > 0, season.routesFallback).then((routes) => {
+      if (active) setLightRoutes(routes);
+    });
+    return () => {
+      active = false;
+    };
+  }, [season.year, season.routesFallback, refreshNonce]);
 
   useEffect(() => {
     if (!me && scopeFilter === "Me") {
@@ -39,6 +66,33 @@ export function LogView({ yearActivities, season, isDark, me = null, onOpenAthle
       setPage(0);
     }
   }, [me, scopeFilter, season.teams]);
+
+  const routeBuckets = useMemo(() => {
+    const map = new Map<string, LightRouteActivity[]>();
+    if (!lightRoutes) return map;
+    for (const rt of lightRoutes) {
+      const key = `${rt.name}|${rt.dateStr}`;
+      let list = map.get(key);
+      if (!list) {
+        list = [];
+        map.set(key, list);
+      }
+      list.push(rt);
+    }
+    return map;
+  }, [lightRoutes]);
+
+  const matchedById = useMemo(() => {
+    const m = new Map<string, LightRouteActivity>();
+    if (!lightRoutes) return m;
+    for (const act of yearActivities) {
+      const bucket = routeBuckets.get(`${act.name}|${act.dateStr}`);
+      if (!bucket) continue;
+      const found = matchActivityToRoute(act, bucket);
+      if (found) m.set(act.id, found);
+    }
+    return m;
+  }, [yearActivities, lightRoutes, routeBuckets]);
 
   const sportOptions = useMemo(
     () => Array.from(new Set(yearActivities.map((a) => a.type))).sort(),
@@ -59,18 +113,21 @@ export function LogView({ yearActivities, season, isDark, me = null, onOpenAthle
       }
       if (sportFilter !== "All" && a.type !== sportFilter) return false;
       if (monthFilter !== "All" && String(a.monthNum) !== monthFilter) return false;
-      if (
-        q &&
-        !a.name.toLowerCase().includes(q) &&
-        !a.type.toLowerCase().includes(q) &&
-        !a.team.toLowerCase().includes(q) &&
-        !a.dateStr.includes(q)
-      ) {
-        return false;
+      if (q) {
+        const title = matchedById.get(a.id)?.title ?? "";
+        if (
+          !a.name.toLowerCase().includes(q) &&
+          !a.type.toLowerCase().includes(q) &&
+          !a.team.toLowerCase().includes(q) &&
+          !a.dateStr.includes(q) &&
+          !title.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });
-  }, [yearActivities, query, scopeFilter, me, sportFilter, monthFilter]);
+  }, [yearActivities, query, scopeFilter, me, sportFilter, monthFilter, matchedById]);
 
   const totals = useMemo(() => {
     let effort = 0;
@@ -85,7 +142,8 @@ export function LogView({ yearActivities, season, isDark, me = null, onOpenAthle
   const sorted = useMemo(() => {
     const copy = [...filtered];
     copy.sort((a, b) => {
-      const diff = sortKey === "dateStr" ? a.dateStr.localeCompare(b.dateStr) : a[sortKey] - b[sortKey];
+      const diff =
+        sortKey === "dateStr" ? a.dateStr.localeCompare(b.dateStr) : a[sortKey] - b[sortKey];
       return sortDir === "desc" ? -diff : diff;
     });
     return copy;
@@ -114,181 +172,257 @@ export function LogView({ yearActivities, season, isDark, me = null, onOpenAthle
     ) : null;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)] sm:text-2xl">
-            Activity Log
-          </h1>
-          <p className="mt-0.5 font-mono-num text-xs text-[var(--text-muted)]">
-            {filtered.length.toLocaleString("en-US")} {filtered.length === 1 ? "activity" : "activities"} ·{" "}
-            {Math.round(totals.km).toLocaleString("en-US")} km · {formatEffort(totals.effort)} effort
-          </p>
-        </div>
+    <div className="border-b border-[var(--border)] bg-[var(--surface)] lg:border-x">
+      {/* Header */}
+      <div className="border-b border-[var(--border)] px-4 py-4 sm:px-6">
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
+          Activities
+        </h1>
+        <p className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+          {filtered.length.toLocaleString("en-US")}{" "}
+          {filtered.length === 1 ? "activity" : "activities"} ·{" "}
+          {Math.round(totals.km).toLocaleString("en-US")} km · {formatEffort(totals.effort)} effort
+        </p>
       </div>
 
-      <Card className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-subtle)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Search athlete, sport, or date..."
-              className="h-[34px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] pl-8 pr-3 text-xs text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
-          </div>
-
-          <SegmentedControl
-            value={scopeFilter}
-            onChange={(t) => {
-              setScopeFilter(t);
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--border)] px-4 py-3 sm:px-6">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-subtle)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
               setPage(0);
             }}
-            options={[
-              { value: "All", label: "All" },
-              ...(me ? [{ value: "Me", label: "Me" }] : []),
-              ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
-            ]}
-          />
-
-          <Select
-            ariaLabel="Filter by sport"
-            value={sportFilter}
-            onChange={(val) => {
-              setSportFilter(val);
-              setPage(0);
-            }}
-            options={[
-              { value: "All", label: "All Sports" },
-              ...sportOptions.map((sp) => ({ value: sp, label: sp })),
-            ]}
-          />
-
-          <Select
-            ariaLabel="Filter by month"
-            value={monthFilter}
-            onChange={(val) => {
-              setMonthFilter(val);
-              setPage(0);
-            }}
-            options={[
-              { value: "All", label: "All Months" },
-              ...monthOptions.map((m) => ({
-                value: String(m),
-                label: `${MONTH_SHORT[m - 1]} ${season.year}`,
-              })),
-            ]}
+            placeholder="Search athlete, sport, or route..."
+            className="h-[32px] w-full rounded-[3px] border border-[var(--border)] bg-[var(--bg)] pl-8 pr-3 text-xs text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:border-[var(--border-strong)] focus:outline-none"
           />
         </div>
 
-        {sorted.length === 0 ? (
+        <SegmentedControl
+          value={scopeFilter}
+          onChange={(t) => {
+            setScopeFilter(t);
+            setPage(0);
+          }}
+          options={[
+            { value: "All", label: "All" },
+            ...(me ? [{ value: "Me", label: "Me" }] : []),
+            ...season.teams.map((t) => ({ value: t.id, label: t.shortLabel })),
+          ]}
+        />
+
+        <Select
+          ariaLabel="Filter by sport"
+          value={sportFilter}
+          onChange={(val) => {
+            setSportFilter(val);
+            setPage(0);
+          }}
+          options={[
+            { value: "All", label: "All Sports" },
+            ...sportOptions.map((sp) => ({ value: sp, label: sp })),
+          ]}
+        />
+
+        <Select
+          ariaLabel="Filter by month"
+          value={monthFilter}
+          onChange={(val) => {
+            setMonthFilter(val);
+            setPage(0);
+          }}
+          options={[
+            { value: "All", label: "All Months" },
+            ...monthOptions.map((m) => ({
+              value: String(m),
+              label: `${MONTH_SHORT[m - 1]} ${season.year}`,
+            })),
+          ]}
+        />
+      </div>
+
+      {sorted.length === 0 ? (
+        <div className="p-4 sm:p-6">
           <EmptyState message="No matching activities found." />
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--border)] font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-                    <th className="cursor-pointer py-2 pr-4" onClick={() => toggleSort("dateStr")}>
-                      Date <SortIcon col="dateStr" />
-                    </th>
-                    <th className="py-2 pr-4">Athlete</th>
-                    <th className="py-2 pr-4">Type</th>
-                    <th className="cursor-pointer py-2 pr-4 text-right" onClick={() => toggleSort("distanceKm")}>
-                      Distance <SortIcon col="distanceKm" />
-                    </th>
-                    <th className="cursor-pointer py-2 pr-4 text-right" onClick={() => toggleSort("timeMin")}>
-                      Duration <SortIcon col="timeMin" />
-                    </th>
-                    <th className="cursor-pointer py-2 pr-4 text-right" onClick={() => toggleSort("pace")}>
-                      Pace <SortIcon col="pace" />
-                    </th>
-                    <th className="cursor-pointer py-2 pr-4 text-right" onClick={() => toggleSort("elevationM")}>
-                      Elev <SortIcon col="elevationM" />
-                    </th>
-                    <th className="cursor-pointer py-2 text-right" onClick={() => toggleSort("effort")}>
-                      Effort <SortIcon col="effort" />
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {pageRows.map((a) => (
-                    <tr key={a.id} className="transition-colors hover:bg-[var(--surface-subtle)]">
-                      <td className="font-mono-num py-2.5 pr-4 text-[11px] text-[var(--text-muted)]">
+        </div>
+      ) : (
+        <>
+          {/* Mobile clean 2-line rows */}
+          <div className="divide-y divide-[var(--border)] sm:hidden">
+            {pageRows.map((a) => {
+              const route = matchedById.get(a.id) ?? null;
+              const c = getTeamColor(a.team, isDark, season);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() =>
+                    onSelectActivity ? onSelectActivity(a, route) : onOpenAthlete(a.name)
+                  }
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AthleteAvatar name={a.name} color={c} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold text-[var(--text)]">
+                          {route?.title || a.type}
+                        </span>
+                        {route && <MapPin className="h-3 w-3 shrink-0 text-[var(--text-subtle)]" />}
+                      </div>
+                      <div className="truncate text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {a.name} · {formatDateDisplay(a.dateStr)} · {a.distanceKm.toFixed(1)} km
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[13px] font-bold tabular-nums text-[var(--text)]">
+                    {a.effort.toFixed(2)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop full sortable table */}
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border)] bg-[var(--bg)]/55 text-[11px] font-medium text-[var(--text-subtle)]">
+                  <th
+                    className="cursor-pointer py-2.5 pl-6 pr-4"
+                    onClick={() => toggleSort("dateStr")}
+                  >
+                    Date <SortIcon col="dateStr" />
+                  </th>
+                  <th className="py-2.5 pr-4">Athlete</th>
+                  <th className="py-2.5 pr-4">Activity</th>
+                  <th
+                    className="cursor-pointer py-2.5 pr-4 text-right"
+                    onClick={() => toggleSort("distanceKm")}
+                  >
+                    Distance <SortIcon col="distanceKm" />
+                  </th>
+                  <th
+                    className="cursor-pointer py-2.5 pr-4 text-right"
+                    onClick={() => toggleSort("timeMin")}
+                  >
+                    Duration <SortIcon col="timeMin" />
+                  </th>
+                  <th
+                    className="cursor-pointer py-2.5 pr-4 text-right"
+                    onClick={() => toggleSort("pace")}
+                  >
+                    Pace <SortIcon col="pace" />
+                  </th>
+                  <th
+                    className="cursor-pointer py-2.5 pr-4 text-right"
+                    onClick={() => toggleSort("elevationM")}
+                  >
+                    Elev <SortIcon col="elevationM" />
+                  </th>
+                  <th
+                    className="cursor-pointer py-2.5 pl-2 pr-6 text-right"
+                    onClick={() => toggleSort("effort")}
+                  >
+                    Effort <SortIcon col="effort" />
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {pageRows.map((a) => {
+                  const route = matchedById.get(a.id) ?? null;
+                  const color = getTeamColor(a.team, isDark, season);
+                  return (
+                    <tr
+                      key={a.id}
+                      onClick={() =>
+                        onSelectActivity ? onSelectActivity(a, route) : onOpenAthlete(a.name)
+                      }
+                      className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <td className="whitespace-nowrap py-2.5 pl-6 pr-4 text-[11.5px] tabular-nums text-[var(--text-muted)]">
                         {formatDateDisplay(a.dateStr)}
                       </td>
                       <td className="py-2.5 pr-4">
-                        <button
-                          type="button"
-                          onClick={() => onOpenAthlete(a.name)}
-                          className="inline-flex items-center gap-2 font-medium text-[var(--text)] hover:underline"
-                        >
-                          <span
-                            className="h-3 w-[3px] rounded-full"
-                            style={{ backgroundColor: getTeamColor(a.team, isDark, season) }}
-                          />
-                          {a.name}
-                        </button>
+                        <div className="inline-flex items-center gap-2 font-semibold text-[var(--text)]">
+                          <AthleteAvatar name={a.name} color={color} size="sm" />
+                          <span>{a.name}</span>
+                        </div>
                       </td>
-                      <td className="py-2.5 pr-4 text-[var(--text-muted)]">{a.type}</td>
+                      <td className="py-2.5 pr-4">
+                        <div className="flex items-center gap-1.5 text-[var(--text)]">
+                          <span className="max-w-[200px] truncate font-medium">
+                            {route?.title || a.type}
+                          </span>
+                          {route && (
+                            <MapPin
+                              className="h-3 w-3 shrink-0 text-[var(--text-subtle)]"
+                              aria-label="Has GPS route"
+                            />
+                          )}
+                        </div>
+                        {route?.title && (
+                          <div className="text-[10.5px] text-[var(--text-subtle)]">{a.type}</div>
+                        )}
+                      </td>
                       <td className="py-2.5 pr-4 text-right tabular-nums text-[var(--text)]">
                         {a.distanceKm.toFixed(2)} km
                       </td>
                       <td className="py-2.5 pr-4 text-right tabular-nums text-[var(--text-muted)]">
                         {formatDuration(a.timeMin)}
                       </td>
-                      <td className="font-mono-num py-2.5 pr-4 text-right text-[11px] text-[var(--text-muted)]">
+                      <td className="py-2.5 pr-4 text-right tabular-nums text-[var(--text-muted)]">
                         {formatPace(a.pace)}
                       </td>
                       <td className="py-2.5 pr-4 text-right tabular-nums text-[var(--text-muted)]">
-                        {Math.round(a.elevationM).toLocaleString("en-US")} m
+                        {a.elevationM > 0
+                          ? `+${Math.round(a.elevationM).toLocaleString("en-US")} m`
+                          : "—"}
                       </td>
-                      <td className="py-2.5 text-right font-semibold tabular-nums text-[var(--text)]">
+                      <td className="py-2.5 pl-2 pr-6 text-right font-bold tabular-nums text-[var(--text)]">
                         {a.effort.toFixed(2)}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-            <div className="flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs text-[var(--text-muted)]">
-              <span className="font-mono-num text-[11px]">
-                {safePage * PAGE_SIZE + 1}–{Math.min((safePage + 1) * PAGE_SIZE, sorted.length)} of{" "}
-                {sorted.length.toLocaleString("en-US")}
+          <div className="flex items-center justify-between border-t border-[var(--border)] px-4 py-3 text-xs text-[var(--text-muted)] sm:px-6">
+            <span className="tabular-nums">
+              {safePage * PAGE_SIZE + 1}–{Math.min((safePage + 1) * PAGE_SIZE, sorted.length)} of{" "}
+              {sorted.length.toLocaleString("en-US")}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage === 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--border)] disabled:opacity-40"
+                aria-label="Previous page"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-2 tabular-nums">
+                {safePage + 1} / {totalPages}
               </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={safePage === 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] disabled:opacity-40"
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <span className="font-mono-num px-2 text-[11px]">
-                  {safePage + 1} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] disabled:opacity-40"
-                  aria-label="Next page"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--border)] disabled:opacity-40"
+                aria-label="Next page"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-          </>
-        )}
-      </Card>
+          </div>
+        </>
+      )}
     </div>
   );
 }

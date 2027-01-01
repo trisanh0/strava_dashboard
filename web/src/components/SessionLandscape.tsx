@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Card, SegmentedControl } from "./ui";
+import { SegmentedControl } from "./ui";
 import type { Activity } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort } from "../lib/metrics";
 import { type SeasonConfig, getTeamColor } from "../lib/seasons";
@@ -109,9 +109,9 @@ export const SessionLandscape = memo(function SessionLandscape({
   }, [filtered]);
 
   const multiplierLines = useMemo(() => buildMultiplierLines(season), [season]);
-  const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)";
-  const mutedColor = isDark ? "#94a3b8" : "#64748b";
-  const ringColor = isDark ? "#f3f5f8" : "#0d1117";
+  const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(9,9,11,0.08)";
+  const mutedColor = isDark ? "#a1a1aa" : "#71717a";
+  const ringColor = isDark ? "#fafafa" : "#09090b";
 
   const plotW = Math.max(120, width - PAD_LEFT - PAD_RIGHT);
   const plotH = PLOT_H - PAD_TOP - PAD_BOTTOM;
@@ -147,14 +147,13 @@ export const SessionLandscape = memo(function SessionLandscape({
   const tooltipTop = Math.max(8, Math.min(PLOT_H - 92, hoverY - 24));
 
   return (
-    <Card className="flex flex-col justify-between gap-3">
+    <div className="flex h-full flex-col justify-between gap-3">
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text)]">Activities by Effort</h2>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              Click a point to view profile.
-            </p>
+            <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">
+              Activities by Effort
+            </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {me && (
@@ -186,9 +185,9 @@ export const SessionLandscape = memo(function SessionLandscape({
                 key={sp}
                 type="button"
                 onClick={() => setSportFilter(sp)}
-                className={`shrink-0 rounded-md border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`shrink-0 rounded-[3px] border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
                   active
-                    ? "border-[var(--text)] bg-[var(--surface-subtle)] text-[var(--text)]"
+                    ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
                     : "border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                 }`}
               >
@@ -215,7 +214,7 @@ export const SessionLandscape = memo(function SessionLandscape({
             return (
               <g key={`y-${t}`}>
                 <line x1={PAD_LEFT} y1={y} x2={width - PAD_RIGHT} y2={y} stroke={gridColor} strokeWidth={1} />
-                <text x={PAD_LEFT - 7} y={y + 3.5} textAnchor="end" fontSize={9.5} fill={mutedColor} className="font-mono-num">
+                <text x={PAD_LEFT - 7} y={y + 3.5} textAnchor="end" fontSize={9.5} fill={mutedColor} className="tabular-nums">
                   {t}
                 </text>
               </g>
@@ -254,7 +253,7 @@ export const SessionLandscape = memo(function SessionLandscape({
                   textAnchor={anchor}
                   fontSize={9.5}
                   fill={mutedColor}
-                  className="font-mono-num"
+                  className="tabular-nums"
                 >
                   {axisMode === "distance" ? `${t} km` : `${t}h`}
                 </text>
@@ -326,7 +325,7 @@ export const SessionLandscape = memo(function SessionLandscape({
 
         {hovered && (
           <div
-            className="pointer-events-none absolute z-20 w-[178px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface)]/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-[178px] rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)]/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur-sm"
             style={{ left: tooltipLeft, top: tooltipTop }}
           >
             <div className="flex items-center gap-1.5 font-semibold text-[var(--text)]">
@@ -339,7 +338,7 @@ export const SessionLandscape = memo(function SessionLandscape({
             <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
               {hovered.type} · {formatDateDisplay(hovered.dateStr)}
             </div>
-            <div className="mt-1 flex items-center justify-between font-mono-num text-[10.5px] text-[var(--text)]">
+            <div className="mt-1 flex items-center justify-between tabular-nums text-[10.5px] text-[var(--text)]">
               <span>{hovered.distanceKm.toFixed(1)} km · {formatDuration(hovered.timeMin)}</span>
               <strong>{formatEffort(hovered.effort)}</strong>
             </div>
@@ -376,6 +375,6 @@ export const SessionLandscape = memo(function SessionLandscape({
           )}
         </div>
       </div>
-    </Card>
+    </div>
   );
 });

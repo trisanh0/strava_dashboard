@@ -51,8 +51,8 @@ export function EChart({
       {
         backgroundColor: "transparent",
         textStyle: {
-          fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-          color: isDark ? "#cbd5e1" : "#334155",
+          fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          color: isDark ? "#a1a1aa" : "#52525b",
         },
         ...option,
       },
@@ -71,13 +71,13 @@ export function EChart({
 
 export function chartThemeColors(isDark: boolean) {
   return {
-    text: isDark ? "#f1f5f9" : "#0f172a",
-    muted: isDark ? "#94a3b8" : "#64748b",
-    grid: isDark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)",
-    axisLine: isDark ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.14)",
-    tooltipBg: isDark ? "#171b24" : "#ffffff",
-    tooltipBorder: isDark ? "rgba(255,255,255,0.14)" : "#e2e8f0",
-    tooltipText: isDark ? "#f1f5f9" : "#0f172a",
-    surface: isDark ? "#11141b" : "#ffffff",
+    text: isDark ? "#fafafa" : "#09090b",
+    muted: isDark ? "#a1a1aa" : "#52525b",
+    grid: isDark ? "rgba(255,255,255,0.07)" : "rgba(9,9,11,0.07)",
+    axisLine: isDark ? "rgba(255,255,255,0.14)" : "rgba(9,9,11,0.14)",
+    tooltipBg: isDark ? "#18181c" : "#ffffff",
+    tooltipBorder: isDark ? "rgba(255,255,255,0.16)" : "#c4c4cc",
+    tooltipText: isDark ? "#fafafa" : "#09090b",
+    surface: isDark ? "#121215" : "#ffffff",
   };
 }

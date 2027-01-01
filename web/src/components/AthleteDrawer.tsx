@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRightLeft, CreditCard, X } from "lucide-react";
 import type * as echarts from "echarts";
+import { AthleteAvatar, getAthleteAvatarUrl } from "./AthleteAvatar";
 import { EChart, chartThemeColors } from "./EChart";
 import type { Activity } from "../lib/data";
 import {
@@ -33,15 +34,28 @@ export function AthleteDrawer({
   onCompare,
 }: AthleteDrawerProps) {
   const tc = chartThemeColors(isDark);
+  const [photoOpen, setPhotoOpen] = useState(false);
+
+  useEffect(() => {
+    setPhotoOpen(false);
+  }, [athlete]);
 
   useEffect(() => {
     if (!athlete) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (photoOpen) setPhotoOpen(false);
+        else onClose();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [athlete, onClose]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [athlete, photoOpen, onClose]);
 
   const dossier = useMemo(
     () => (athlete ? computeAthleteDossier(yearActivities, athlete, todayStr, season) : null),
@@ -91,6 +105,7 @@ export function AthleteDrawer({
   if (!athlete || !dossier) return null;
 
   const teamColor = getTeamColor(dossier.standing.team, isDark, season);
+  const avatarUrl = getAthleteAvatarUrl(dossier.standing.name);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`${dossier.standing.name} profile`}>
@@ -101,25 +116,45 @@ export function AthleteDrawer({
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-mono-num text-xs font-medium text-[var(--text-subtle)]">
-                #{String(dossier.standing.rank).padStart(2, "0")} / {dossier.totalAthletes}
-              </span>
-              <span className="text-[var(--border-strong)]">|</span>
-              <span className="text-xs text-[var(--text-muted)]">
-                {getTeamLabel(dossier.standing.team, season)} · {dossier.teamSharePct.toFixed(1)}% share
-              </span>
+          <div className="flex min-w-0 items-center gap-3.5">
+            {avatarUrl ? (
+              <button
+                type="button"
+                onClick={() => setPhotoOpen(true)}
+                title={`View ${dossier.standing.name}'s photo`}
+                aria-label={`View ${dossier.standing.name}'s photo`}
+                className="group shrink-0 cursor-zoom-in rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text)]"
+              >
+                <AthleteAvatar
+                  name={dossier.standing.name}
+                  color={teamColor}
+                  size="lg"
+                  className="transition-transform group-hover:scale-105"
+                />
+              </button>
+            ) : (
+              <AthleteAvatar name={dossier.standing.name} color={teamColor} size="lg" />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span className="font-semibold tabular-nums text-[var(--text-subtle)]">
+                  #{String(dossier.standing.rank).padStart(2, "0")} / {dossier.totalAthletes}
+                </span>
+                <span className="text-[var(--border-strong)]">·</span>
+                <span className="truncate">
+                  {getTeamLabel(dossier.standing.team, season)} · {dossier.teamSharePct.toFixed(1)}%
+                </span>
+              </div>
+              <h2 className="mt-0.5 truncate text-2xl font-bold tracking-tight text-[var(--text)]">
+                {dossier.standing.name}
+              </h2>
             </div>
-            <h2 className="mt-1 truncate text-2xl font-bold tracking-tight text-[var(--text)]">
-              {dossier.standing.name}
-            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close athlete profile"
-            className="rounded-md p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+            className="rounded-[3px] border border-[var(--border)] p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -128,65 +163,65 @@ export function AthleteDrawer({
         {/* Scrollable body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {/* KPIs */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5">
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Effort</div>
-              <div className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--text)] sm:text-[15px]">
+          <div className="grid grid-cols-2 divide-y divide-[var(--border)] border-y border-[var(--border)] text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="px-2 py-3">
+              <div className="text-[11px] text-[var(--text-subtle)]">Effort</div>
+              <div className="font-display mt-0.5 whitespace-nowrap text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {formatEffort(dossier.standing.effort)}
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5">
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Distance</div>
-              <div className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--text)] sm:text-[15px]">
+            <div className="px-2 py-3">
+              <div className="text-[11px] text-[var(--text-subtle)]">Distance</div>
+              <div className="font-display mt-0.5 whitespace-nowrap text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {Math.round(dossier.standing.distanceKm).toLocaleString("en-US")} km
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5">
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Time</div>
-              <div className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--text)] sm:text-[15px]">
+            <div className="px-2 py-3">
+              <div className="text-[11px] text-[var(--text-subtle)]">Time</div>
+              <div className="font-display mt-0.5 whitespace-nowrap text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
                 {formatDuration(dossier.standing.timeMin)}
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5">
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Elev</div>
-              <div className="mt-0.5 whitespace-nowrap text-sm font-bold tabular-nums text-[var(--text)] sm:text-[15px]">
-                {Math.round(dossier.standing.elevationM).toLocaleString("en-US")} m
+            <div className="px-2 py-3">
+              <div className="text-[11px] text-[var(--text-subtle)]">Elev</div>
+              <div className="font-display mt-0.5 whitespace-nowrap text-2xl font-extrabold leading-none tabular-nums text-[var(--text)]">
+                +{Math.round(dossier.standing.elevationM).toLocaleString("en-US")} m
               </div>
             </div>
           </div>
 
           {/* Consistency strip */}
-          <div className="grid grid-cols-4 gap-2 border-y border-[var(--border)] py-3 text-center">
+          <div className="grid grid-cols-4 divide-x divide-[var(--border)] border-b border-[var(--border)] pb-3 text-center">
             <div>
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Sessions</div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text)]">{dossier.standing.sessions}</div>
+              <div className="text-[11px] text-[var(--text-subtle)]">Sessions</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">{dossier.standing.sessions}</div>
             </div>
             <div>
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Days</div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text)]">{dossier.streaks.activeDays}</div>
+              <div className="text-[11px] text-[var(--text-subtle)]">Days</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">{dossier.streaks.activeDays}</div>
             </div>
             <div>
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Day Strk</div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text)]">{dossier.streaks.longestDayStreak}d</div>
+              <div className="text-[11px] text-[var(--text-subtle)]">Day streak</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">{dossier.streaks.longestDayStreak}d</div>
             </div>
             <div>
-              <div className="font-mono-num text-[9.5px] uppercase tracking-wider text-[var(--text-subtle)]">Wk Strk</div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--text)]">{dossier.streaks.longestWeekStreak}w</div>
+              <div className="text-[11px] text-[var(--text-subtle)]">Week streak</div>
+              <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">{dossier.streaks.longestWeekStreak}w</div>
             </div>
           </div>
 
           {/* Monthly spark-bar */}
           <div>
-            <div className="mb-1.5 font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-              Monthly Effort
+            <div className="mb-1.5 text-xs font-semibold text-[var(--text-muted)]">
+              Monthly effort
             </div>
             <EChart key={dossier.standing.name} option={chartOption} height={116} isDark={isDark} />
           </div>
 
           {/* Sport breakdown */}
           <div>
-            <div className="mb-2.5 font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-              Sport Breakdown
+            <div className="mb-2.5 text-xs font-semibold text-[var(--text-muted)]">
+              Sport breakdown
             </div>
             <div className="space-y-2">
               {dossier.sports.map((sp) => {
@@ -194,14 +229,14 @@ export function AthleteDrawer({
                 return (
                   <div key={sp.type}>
                     <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="font-medium text-[var(--text)]">{sp.type}</span>
+                      <span className="font-semibold text-[var(--text)]">{sp.type}</span>
                       <span className="tabular-nums text-[var(--text-muted)]">
                         {formatEffort(sp.effort)} · {sp.sessions} {sp.sessions === 1 ? "session" : "sessions"}
                       </span>
                     </div>
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                    <div className="h-1 w-full bg-[var(--surface-subtle)]">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full"
                         style={{
                           width: `${Math.max(pct > 0 ? 2 : 0, Math.min(100, pct))}%`,
                           backgroundColor: teamColor,
@@ -216,26 +251,26 @@ export function AthleteDrawer({
 
           {/* Personal Bests */}
           <div>
-            <div className="mb-2 font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-              Personal Bests
+            <div className="mb-2 text-xs font-semibold text-[var(--text-muted)]">
+              Personal bests
             </div>
-            <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]">
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
-                <span className="text-[var(--text-muted)]">Top Effort</span>
-                <span className="font-semibold tabular-nums text-[var(--text)]">
+            <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+              <div className="flex items-center justify-between py-2.5 text-xs">
+                <span className="text-[var(--text-muted)]">Top effort</span>
+                <span className="font-bold tabular-nums text-[var(--text)]">
                   {formatEffort(dossier.bestEffort.effort)} · {dossier.bestEffort.type} ({formatDateDisplay(dossier.bestEffort.dateStr)})
                 </span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
+              <div className="flex items-center justify-between py-2.5 text-xs">
                 <span className="text-[var(--text-muted)]">Longest</span>
-                <span className="font-semibold tabular-nums text-[var(--text)]">
+                <span className="font-bold tabular-nums text-[var(--text)]">
                   {dossier.longestSession.distanceKm.toFixed(1)} km · {dossier.longestSession.type} ({formatDateDisplay(dossier.longestSession.dateStr)})
                 </span>
               </div>
-              <div className="flex items-center justify-between px-3 py-2 text-xs">
-                <span className="text-[var(--text-muted)]">Most Climb</span>
-                <span className="font-semibold tabular-nums text-[var(--text)]">
-                  {Math.round(dossier.mostElevation.elevationM).toLocaleString("en-US")} m ({formatDateDisplay(dossier.mostElevation.dateStr)})
+              <div className="flex items-center justify-between py-2.5 text-xs">
+                <span className="text-[var(--text-muted)]">Most climb</span>
+                <span className="font-bold tabular-nums text-[var(--text)]">
+                  +{Math.round(dossier.mostElevation.elevationM).toLocaleString("en-US")} m ({formatDateDisplay(dossier.mostElevation.dateStr)})
                 </span>
               </div>
             </div>
@@ -243,21 +278,21 @@ export function AthleteDrawer({
 
           {/* Recent sessions */}
           <div>
-            <div className="mb-2 font-mono-num text-[10px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
-              Recent Activities
+            <div className="mb-2 text-xs font-semibold text-[var(--text-muted)]">
+              Recent activities
             </div>
-            <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
               {dossier.recent.map((act) => (
-                <div key={act.id} className="flex items-center justify-between px-3 py-2 text-xs">
+                <div key={act.id} className="flex items-center justify-between py-2.5 text-xs">
                   <div className="min-w-0">
-                    <div className="font-medium text-[var(--text)]">{act.type}</div>
-                    <div className="font-mono-num text-[10.5px] text-[var(--text-subtle)]">
+                    <div className="font-semibold text-[var(--text)]">{act.type}</div>
+                    <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
                       {formatDateDisplay(act.dateStr)}
                     </div>
                   </div>
                   <div className="text-right tabular-nums">
-                    <div className="font-semibold text-[var(--text)]">{formatEffort(act.effort)}</div>
-                    <div className="text-[10.5px] text-[var(--text-muted)]">
+                    <div className="font-bold text-[var(--text)]">{formatEffort(act.effort)}</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
                       {act.distanceKm.toFixed(1)} km · {formatDuration(act.timeMin)}
                     </div>
                   </div>
@@ -275,7 +310,7 @@ export function AthleteDrawer({
               onOpenCard(dossier.standing.name);
               onClose();
             }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[3px] bg-[var(--text)] px-3 text-xs font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
           >
             <CreditCard className="h-3.5 w-3.5" />
             Year in Review
@@ -289,13 +324,53 @@ export function AthleteDrawer({
                 onClose();
               }
             }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-40"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-40"
           >
-            <ArrowRightLeft className="h-3.5 w-3.5" />
+            <ArrowRightLeft className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             Head-to-Head
           </button>
         </div>
       </aside>
+
+      {photoOpen && avatarUrl && (
+        <div
+          className="animate-fade-in fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPhotoOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${dossier.standing.name}'s photo`}
+        >
+          <div
+            className="animate-modal-pop overflow-hidden rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+            style={{ borderTop: `3px solid ${teamColor}` }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={avatarUrl}
+              alt={dossier.standing.name}
+              className="block max-h-[75vh] w-auto max-w-[88vw] object-contain sm:max-w-[460px]"
+            />
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[var(--text)]">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: teamColor }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{dossier.standing.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoOpen(false)}
+                aria-label="Close photo"
+                className="rounded-[3px] border border-[var(--border)] p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -111,11 +111,11 @@ export function SeasonSwingChart({
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
   const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
   const peakBLead = teamBId ? replayIndex.peakLeadByTeam[teamBId] ?? null : null;
-  const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.08)";
-  const zeroColor = isDark ? "rgba(255,255,255,0.18)" : "rgba(15,23,42,0.22)";
-  const mutedColor = isDark ? "#94a3b8" : "#64748b";
-  const textColor = isDark ? "#f3f5f8" : "#0d1117";
-  const surfaceColor = isDark ? "#0f1218" : "#ffffff";
+  const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(9,9,11,0.08)";
+  const zeroColor = isDark ? "rgba(255,255,255,0.18)" : "rgba(9,9,11,0.22)";
+  const mutedColor = isDark ? "#a1a1aa" : "#71717a";
+  const textColor = isDark ? "#fafafa" : "#09090b";
+  const surfaceColor = isDark ? "#121215" : "#ffffff";
 
   const xOf = (idx: number) => PAD_LEFT + (lastIdx > 0 ? (idx / lastIdx) * plotW : plotW / 2);
 
@@ -256,7 +256,7 @@ export function SeasonSwingChart({
                     textAnchor="end"
                     fontSize={10}
                     fill={mutedColor}
-                    className="font-mono-num"
+                    className="tabular-nums"
                   >
                     {tick === 0 ? "0" : tick > 0 ? `+${Math.round(tick)}` : String(Math.round(tick))}
                   </text>
@@ -398,7 +398,7 @@ export function SeasonSwingChart({
                     textAnchor="end"
                     fontSize={10}
                     fill={mutedColor}
-                    className="font-mono-num"
+                    className="tabular-nums"
                   >
                     {Math.round(tick).toLocaleString("en-US")}
                   </text>
@@ -517,7 +517,7 @@ export function SeasonSwingChart({
       {/* Lightweight floating tooltip */}
       {hoverFrame && (
         <div
-          className="pointer-events-none absolute top-2 z-20 w-[184px] rounded-lg border border-[var(--border-strong)] bg-[var(--surface)]/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur-sm"
+          className="pointer-events-none absolute top-2 z-20 w-[184px] rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface)]/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur-sm"
           style={{ left: tooltipLeft }}
         >
           <div className="font-semibold text-[var(--text)]">
@@ -541,7 +541,7 @@ export function SeasonSwingChart({
               {formatEffort(hoverFrame.teamEffort[teamBId] ?? 0)}
             </span>
           </div>
-          <div className="mt-1 border-t border-[var(--border)] pt-1 font-mono-num text-[10px] text-[var(--text)]">
+          <div className="mt-1 border-t border-[var(--border)] pt-1 tabular-nums text-[10px] text-[var(--text)]">
             {hoverFrame.diff >= 0 ? teamALabel : teamBLabel} +{formatEffort(Math.abs(hoverFrame.diff))}
           </div>
           {hoverFrame.topMover && (

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { Card, SegmentedControl } from "./ui";
+import { AthleteAvatar } from "./AthleteAvatar";
+import { SegmentedControl } from "./ui";
 import { type Activity, addDays, daysBetween, getIsoWeekday } from "../lib/data";
 import { formatDateDisplay, formatDuration, formatEffort, formatMonthShort } from "../lib/metrics";
 import {
@@ -228,7 +229,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
     if (mode === "balance") {
       if (cell.totalEffort <= 0) return emptyColor;
       const diff = (cell.effortByTeam[teamAId] ?? 0) - (cell.effortByTeam[teamBId] ?? 0);
-      if (Math.abs(diff) < 0.01) return isDark ? "#475569" : "#94a3b8";
+      if (Math.abs(diff) < 0.01) return isDark ? "#52525b" : "#a1a1aa";
       const ratio = Math.min(1, Math.abs(diff) / (matrix.maxMargin * 0.72));
       return diff > 0 ? teamARamp[stepIndex(ratio)] : teamBRamp[stepIndex(ratio)];
     }
@@ -257,8 +258,8 @@ export const ActivityMatrix = memo(function ActivityMatrix({
     if (matrix.cellMap.has(next)) setSelectedDate(next);
   };
 
-  const mutedText = isDark ? "#94a3b8" : "#64748b";
-  const strokeHover = isDark ? "#f3f5f8" : "#0d1117";
+  const mutedText = isDark ? "#a1a1aa" : "#71717a";
+  const strokeHover = isDark ? "#fafafa" : "#09090b";
 
   const step = 16;
   const cellSize = 13;
@@ -290,10 +291,10 @@ export const ActivityMatrix = memo(function ActivityMatrix({
       ];
 
   return (
-    <Card className="space-y-3">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-[var(--text)]">Effort Heatmap</h2>
+          <h2 className="text-sm font-bold tracking-tight text-[var(--text)]">Effort Heatmap</h2>
           <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--text-muted)]">{subtitle}</p>
         </div>
         {modeOptions.length > 1 && (
@@ -442,13 +443,13 @@ export const ActivityMatrix = memo(function ActivityMatrix({
 
       {/* Inline Click-to-Inspect Day Panel */}
       {inspectCell && (
-        <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4">
+        <div className="rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h3 className="text-sm font-semibold text-[var(--text)]">
                 {formatDateDisplay(inspectCell.dateStr)}
               </h3>
-              <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+              <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
                 {hasTeams
                   ? season.teams
                       .map((t) => `${t.shortLabel} ${formatEffort(inspectCell.effortByTeam[t.id] ?? 0)}`)
@@ -462,7 +463,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 onClick={() => stepDay(-1)}
                 disabled={!matrix.cellMap.has(addDays(inspectCell.dateStr, -1))}
                 aria-label="Previous day"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
@@ -471,7 +472,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 onClick={() => stepDay(1)}
                 disabled={!matrix.cellMap.has(addDays(inspectCell.dateStr, 1))}
                 aria-label="Next day"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -479,7 +480,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                 type="button"
                 onClick={() => setSelectedDate(null)}
                 aria-label="Close day inspector"
-                className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -507,9 +508,10 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="h-4 w-[3px] shrink-0 rounded-full"
-                        style={{ backgroundColor: getTeamColor(a.team, isDark, season) }}
+                      <AthleteAvatar
+                        name={a.name}
+                        color={getTeamColor(a.team, isDark, season)}
+                        size="sm"
                       />
                       <button
                         type="button"
@@ -524,7 +526,7 @@ export const ActivityMatrix = memo(function ActivityMatrix({
                       <span className="hidden text-[var(--text-muted)] sm:inline">
                         {a.distanceKm.toFixed(1)} km · {formatDuration(a.timeMin)}
                       </span>
-                      <span className="font-mono-num font-semibold text-[var(--text)]">
+                      <span className="tabular-nums font-semibold text-[var(--text)]">
                         {a.effort.toFixed(1)}
                       </span>
                     </div>
@@ -535,6 +537,6 @@ export const ActivityMatrix = memo(function ActivityMatrix({
           })()}
         </div>
       )}
-    </Card>
+    </div>
   );
 });

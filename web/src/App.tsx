@@ -1,12 +1,18 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityDetailModal } from "./components/ActivityDetailModal";
 import { AppShell, type TabId, TABS } from "./components/AppShell";
 import { AthleteDrawer } from "./components/AthleteDrawer";
 import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { IdentityPicker } from "./components/IdentityPicker";
-import { REVIEW_SEASON_YEAR, getActiveSeasonYear, getSeason } from "./lib/seasons";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
 import { computeRosterByTeam } from "./lib/metrics";
-import { invalidateLightRoutesCache } from "./lib/polyline";
+import { type LightRouteActivity, invalidateLightRoutesCache } from "./lib/polyline";
+import {
+  AVAILABLE_YEARS,
+  REVIEW_SEASON_YEAR,
+  getActiveSeasonYear,
+  getSeason,
+} from "./lib/seasons";
 import { HomeView } from "./views/HomeView";
 import { SeasonView } from "./views/SeasonView";
 
@@ -29,7 +35,7 @@ const LogView = lazy(() =>
 
 function ViewFallback() {
   return (
-    <div className="flex min-h-[320px] items-center justify-center font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
+    <div className="flex min-h-[320px] items-center justify-center text-xs font-medium text-[var(--text-subtle)]">
       Loading view...
     </div>
   );
@@ -67,6 +73,11 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drawerAthlete, setDrawerAthlete] = useState<string | null>(null);
+  const [selectedActivityModal, setSelectedActivityModal] = useState<{
+    activity: Activity;
+    route: LightRouteActivity | null;
+  } | null>(null);
+  const [highlightRoute, setHighlightRoute] = useState<LightRouteActivity | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [storedIdentity, setStoredIdentity] = useState<string | null>(() => {
     try {
@@ -81,8 +92,7 @@ export function App() {
   if (initialHashRef.current === null) {
     const raw = window.location.hash.replace(/^#/, "");
     const first = decodeURIComponent(raw.split("/")[0] ?? "");
-    const hasExplicitTarget =
-      Boolean(first) && first !== "season" && first !== "home";
+    const hasExplicitTarget = Boolean(first) && first !== "season" && first !== "home";
     initialHashRef.current = { wasEmpty: !raw, hasExplicitTarget };
   }
   const initialLandingResolvedRef = useRef(false);
@@ -114,8 +124,41 @@ export function App() {
   });
 
   const todayStr = useMemo(() => getNzToday(), []);
-  const season = useMemo(() => getSeason(getActiveSeasonYear(todayStr)), [todayStr]);
+  const calendarSeasonYear = useMemo(() => getActiveSeasonYear(todayStr), [todayStr]);
   const reviewSeason = useMemo(() => getSeason(REVIEW_SEASON_YEAR), []);
+
+  // Dev-only ?year= sampling toggle so local dev defaults to full 2026 data when 2027 is sparse.
+  const [devYearOverride, setDevYearOverride] = useState<number | null>(() => {
+    if (!import.meta.env.DEV) return null;
+    const raw = Number(new URLSearchParams(window.location.search).get("year"));
+    return Number.isFinite(raw) && AVAILABLE_YEARS.includes(raw) ? raw : null;
+  });
+
+  const handleSelectDevYear = useCallback((year: number) => {
+    if (!import.meta.env.DEV) return;
+    setHighlightRoute(null);
+    setDevYearOverride(year);
+    const params = new URLSearchParams(window.location.search);
+    params.set("year", String(year));
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}?${params.toString()}${window.location.hash}`,
+    );
+  }, []);
+
+  const activeSeasonYear = useMemo(() => {
+    if (!import.meta.env.DEV) return calendarSeasonYear;
+    if (devYearOverride !== null && AVAILABLE_YEARS.includes(devYearOverride)) {
+      return devYearOverride;
+    }
+    const calCount = activities.filter((a) => a.year === calendarSeasonYear).length;
+    const revCount = activities.filter((a) => a.year === reviewSeason.year).length;
+    if (calCount < 5 && revCount > 0) return reviewSeason.year;
+    return calendarSeasonYear;
+  }, [calendarSeasonYear, devYearOverride, activities, reviewSeason.year]);
+
+  const season = useMemo(() => getSeason(activeSeasonYear), [activeSeasonYear]);
 
   useEffect(() => {
     document.title = `Sleep Comp Fitness Comp ${season.year}`;
@@ -189,7 +232,11 @@ export function App() {
       hash += `/${encodeURIComponent(route.matchup1)}/${encodeURIComponent(route.matchup2)}`;
     }
     if (window.location.hash !== hash) {
-      window.history.pushState(null, "", hash);
+      window.history.pushState(
+        null,
+        "",
+        `${window.location.pathname}${window.location.search}${hash}`,
+      );
     }
   }, [route]);
 
@@ -226,6 +273,12 @@ export function App() {
     () => activities.filter((a) => a.year === reviewSeason.year),
     [activities, reviewSeason.year],
   );
+
+  const goalPct = useMemo(() => {
+    if (season.groupDistanceGoal <= 0) return 0;
+    const total = yearActivities.reduce((s, a) => s + a.distanceKm, 0);
+    return (total / season.groupDistanceGoal) * 100;
+  }, [yearActivities, season.groupDistanceGoal]);
 
   const rosterByTeam = useMemo(
     () => computeRosterByTeam(yearActivities, season),
@@ -328,9 +381,24 @@ export function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const handleSelectActivity = useCallback(
+    (activity: Activity, activityRoute: LightRouteActivity | null) => {
+      setSelectedActivityModal({ activity, route: activityRoute });
+    },
+    [],
+  );
+
+  const handleViewRouteOnMap = useCallback((activityRoute: LightRouteActivity | null) => {
+    if (activityRoute) {
+      setHighlightRoute(activityRoute);
+    }
+    setRoute((r) => ({ ...r, tab: "territory" }));
+    window.scrollTo({ top: 0 });
+  }, []);
+
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] font-mono-num text-xs uppercase tracking-wider text-[var(--text-subtle)]">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-xs font-medium text-[var(--text-subtle)]">
         Loading {season.year} season data...
       </div>
     );
@@ -343,7 +411,7 @@ export function App() {
         <button
           type="button"
           onClick={() => void fetchData(true)}
-          className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)]"
+          className="rounded-[3px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)]"
         >
           Retry
         </button>
@@ -369,84 +437,94 @@ export function App() {
         onRefresh={() => void fetchData(true)}
         refreshing={refreshing}
         dataSource={dataSource}
+        goalPct={goalPct}
+        devYears={import.meta.env.DEV ? AVAILABLE_YEARS : undefined}
+        onSelectDevYear={import.meta.env.DEV ? handleSelectDevYear : undefined}
       >
         <div key={`${season.year}-${route.tab}`} className="animate-fade-up">
-        {route.tab === "home" && me && (
-          <HomeView
-            me={me}
-            yearActivities={yearActivities}
-            season={season}
-            reviewYear={reviewSeason.year}
-            todayStr={todayStr}
-            isDark={isDark}
-            refreshNonce={refreshNonce}
-            onOpenAthlete={setDrawerAthlete}
-            onOpenCard={handleOpenCard}
-            onNavigateTab={handleNavigateTab}
-          />
-        )}
-
-        {route.tab === "season" && (
-          <SeasonView
-            yearActivities={yearActivities}
-            season={season}
-            todayStr={todayStr}
-            isDark={isDark}
-            me={me}
-            onOpenAthlete={setDrawerAthlete}
-            onOpenMatchup={handleOpenMatchup}
-          />
-        )}
-
-        <Suspense fallback={<ViewFallback />}>
-          {route.tab === "replay" && (
-            <ReplayView
-              yearActivities={reviewYearActivities}
-              season={reviewSeason}
-              isDark={isDark}
+          {route.tab === "home" && me && (
+            <HomeView
               me={me}
-              subview={route.replaySub}
-              selectedAthlete={route.replayAthlete}
-              onSubviewChange={(replaySub) => setRoute((r) => ({ ...r, replaySub }))}
-              onSelectAthlete={(replayAthlete) => setRoute((r) => ({ ...r, replayAthlete }))}
-              onOpenAthlete={setDrawerAthlete}
-            />
-          )}
-
-          {route.tab === "matchups" && (
-            <MatchupsView
               yearActivities={yearActivities}
               season={season}
-              athlete1={route.matchup1}
-              athlete2={route.matchup2}
-              me={me}
-              onChangeAthletes={(matchup1, matchup2) => setRoute((r) => ({ ...r, matchup1, matchup2 }))}
-              onOpenAthlete={setDrawerAthlete}
+              reviewYear={reviewSeason.year}
+              todayStr={todayStr}
               isDark={isDark}
-            />
-          )}
-
-          {route.tab === "territory" && (
-            <TerritoryView
-              season={season}
-              isDark={isDark}
-              me={me}
-              myTeam={myTeam}
               refreshNonce={refreshNonce}
               onOpenAthlete={setDrawerAthlete}
+              onOpenCard={handleOpenCard}
+              onNavigateTab={handleNavigateTab}
+              onSelectActivity={handleSelectActivity}
             />
           )}
 
-          {route.tab === "log" && (
-            <LogView
+          {route.tab === "season" && (
+            <SeasonView
               yearActivities={yearActivities}
               season={season}
+              todayStr={todayStr}
               isDark={isDark}
               me={me}
               onOpenAthlete={setDrawerAthlete}
+              onOpenMatchup={handleOpenMatchup}
             />
           )}
-        </Suspense>
+
+          <Suspense fallback={<ViewFallback />}>
+            {route.tab === "replay" && (
+              <ReplayView
+                yearActivities={reviewYearActivities}
+                season={reviewSeason}
+                isDark={isDark}
+                me={me}
+                subview={route.replaySub}
+                selectedAthlete={route.replayAthlete}
+                onSubviewChange={(replaySub) => setRoute((r) => ({ ...r, replaySub }))}
+                onSelectAthlete={(replayAthlete) => setRoute((r) => ({ ...r, replayAthlete }))}
+                onOpenAthlete={setDrawerAthlete}
+              />
+            )}
+
+            {route.tab === "matchups" && (
+              <MatchupsView
+                yearActivities={yearActivities}
+                season={season}
+                athlete1={route.matchup1}
+                athlete2={route.matchup2}
+                me={me}
+                onChangeAthletes={(matchup1, matchup2) =>
+                  setRoute((r) => ({ ...r, matchup1, matchup2 }))
+                }
+                onOpenAthlete={setDrawerAthlete}
+                isDark={isDark}
+              />
+            )}
+
+            {route.tab === "territory" && (
+              <TerritoryView
+                season={season}
+                isDark={isDark}
+                me={me}
+                myTeam={myTeam}
+                refreshNonce={refreshNonce}
+                onOpenAthlete={setDrawerAthlete}
+                highlightRoute={highlightRoute}
+                onClearHighlightRoute={() => setHighlightRoute(null)}
+              />
+            )}
+
+            {route.tab === "log" && (
+              <LogView
+                yearActivities={yearActivities}
+                season={season}
+                isDark={isDark}
+                me={me}
+                refreshNonce={refreshNonce}
+                onOpenAthlete={setDrawerAthlete}
+                onSelectActivity={handleSelectActivity}
+              />
+            )}
+          </Suspense>
         </div>
       </AppShell>
 
@@ -462,6 +540,16 @@ export function App() {
           onClose={() => setPickerOpen(false)}
         />
       )}
+
+      <ActivityDetailModal
+        activity={selectedActivityModal?.activity ?? null}
+        route={selectedActivityModal?.route ?? null}
+        season={season}
+        isDark={isDark}
+        onClose={() => setSelectedActivityModal(null)}
+        onViewOnMap={handleViewRouteOnMap}
+        onOpenAthlete={setDrawerAthlete}
+      />
 
       <AthleteDrawer
         athlete={drawerAthlete}
