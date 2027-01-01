@@ -572,6 +572,7 @@ export function App() {
             {route.tab === "territory" && (
               <TerritoryView
                 season={season}
+                allActivities={activities}
                 isDark={isDark}
                 me={me}
                 myTeam={myTeam}

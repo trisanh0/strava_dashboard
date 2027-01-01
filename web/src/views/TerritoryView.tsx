@@ -6,8 +6,10 @@ import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EmptyState, SegmentedControl } from "../components/ui";
 import { MAP_STYLES } from "../lib/constants";
 import { DEFAULT_MAP_CENTER } from "../lib/geo";
+import { type Activity } from "../lib/data";
 import { colorizeDensityCanvas, heatmapRouteAlpha } from "../lib/heatmap";
-import { formatDateDisplay, formatEffort } from "../lib/metrics";
+import { type RouteLoop, computeRouteLoops } from "../lib/loops";
+import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../lib/metrics";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
 import { useUserLocation } from "../lib/useUserLocation";
 import {
@@ -33,6 +35,7 @@ type TerritoryRule = "turf_visits" | "turf_koth";
 
 interface TerritoryViewProps {
   season: SeasonConfig;
+  allActivities?: Activity[];
   isDark: boolean;
   me?: string | null;
   myTeam?: string | null;
@@ -93,6 +96,7 @@ function buildOwnerColorExpression(
 
 export function TerritoryView({
   season,
+  allActivities = [],
   isDark,
   me = null,
   myTeam = null,
@@ -108,6 +112,8 @@ export function TerritoryView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [locNoticeDismissed, setLocNoticeDismissed] = useState(false);
+  const [selectedLoopId, setSelectedLoopId] = useState<string | null>(null);
+  const [viewportBbox, setViewportBbox] = useState<[number, number, number, number] | null>(null);
 
   const { coords: userCoords, status: locStatus, error: locError, locate: locateUser } =
     useUserLocation();
@@ -986,6 +992,13 @@ export function TerritoryView({
         popup.remove();
       });
 
+      const syncViewportBbox = () => {
+        const b = map.getBounds();
+        setViewportBbox([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+      };
+      map.on("moveend", syncViewportBbox);
+      syncViewportBbox();
+
       setReadyMap(map);
     });
 
@@ -1289,6 +1302,70 @@ export function TerritoryView({
       });
     }
   }, [readyMap, highlightRoute, isDark, season, computeRouteBounds]);
+
+  const allLoops = useMemo<RouteLoop[]>(() => {
+    if (!dataset || effectiveMode !== "heatmap") return [];
+    const filtered = dataset.activities.filter(
+      (a) =>
+        (filterAthlete === null || a.name === filterAthlete) &&
+        (filterTeam === null || a.team === filterTeam),
+    );
+    return computeRouteLoops(filtered, allActivities);
+  }, [dataset, effectiveMode, filterAthlete, filterTeam, allActivities]);
+
+  const visibleLoops = useMemo<RouteLoop[]>(() => {
+    if (allLoops.length === 0) return [];
+    if (!viewportBbox) return allLoops.slice(0, 8);
+    const [w, s, e, n] = viewportBbox;
+    const inView = allLoops.filter(
+      (lp) =>
+        lp.center[0] >= w &&
+        lp.center[0] <= e &&
+        lp.center[1] >= s &&
+        lp.center[1] <= n,
+    );
+    return (inView.length > 0 ? inView : allLoops).slice(0, 8);
+  }, [allLoops, viewportBbox]);
+
+  const selectedLoop = useMemo(
+    () => (selectedLoopId ? allLoops.find((l) => l.id === selectedLoopId) ?? null : null),
+    [selectedLoopId, allLoops],
+  );
+
+  // Clear selected loop when leaving Heatmap mode or clearing the highlighted route
+  useEffect(() => {
+    if (effectiveMode !== "heatmap") setSelectedLoopId(null);
+  }, [effectiveMode]);
+
+  const selectLoop = useCallback(
+    (loop: RouteLoop) => {
+      if (selectedLoopId === loop.id) {
+        setSelectedLoopId(null);
+        localHighlightIdRef.current = null;
+        onClearHighlightRoute?.();
+        return;
+      }
+      setSelectedLoopId(loop.id);
+      const rep = loop.representative;
+      if (rep.poly && onSelectHighlightRoute) {
+        localHighlightIdRef.current = rep.id;
+        onSelectHighlightRoute({
+          id: rep.id,
+          name: rep.name,
+          team: rep.team,
+          type: rep.type,
+          title: rep.title ?? "",
+          dateStr: rep.dateStr,
+          startTs: rep.startTs ?? 0,
+          distanceKm: rep.distanceKm,
+          effort: rep.effort,
+          bbox: rep.bbox,
+          poly: rep.poly,
+        });
+      }
+    },
+    [selectedLoopId, onClearHighlightRoute, onSelectHighlightRoute],
+  );
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
     const map = mapRef.current;
@@ -1902,8 +1979,146 @@ export function TerritoryView({
           )}
         </div>
 
-        {/* Highlighted route banner docked directly below map */}
-        {highlightRoute && (
+        {/* Nearby Common Loops chip strip (Heatmap only) */}
+        {effectiveMode === "heatmap" && visibleLoops.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--bg)]/50 px-4 py-2 no-scrollbar sm:px-6">
+            <span className="shrink-0 pr-1 text-[11px] font-semibold text-[var(--text-subtle)]">
+              Loops
+            </span>
+            {visibleLoops.map((loop) => {
+              const active = selectedLoopId === loop.id;
+              return (
+                <button
+                  key={loop.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => selectLoop(loop)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                    active
+                      ? "border-[var(--text)] bg-[var(--text)] text-[var(--bg)]"
+                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <span>{loop.label}</span>
+                  <span
+                    className={
+                      active ? "opacity-75" : "text-[var(--text-subtle)]"
+                    }
+                  >
+                    {loop.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Selected Loop Detail Card */}
+        {effectiveMode === "heatmap" && selectedLoop && (
+          <div className="border-t border-[var(--border)] bg-[var(--surface)]">
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5 sm:px-6">
+              <div className="min-w-0">
+                <div className="truncate text-[13.5px] font-bold tracking-tight text-[var(--text)]">
+                  {selectedLoop.label}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
+                  <span>{selectedLoop.sport}</span>
+                  <span>·</span>
+                  <span>
+                    {selectedLoop.count} {selectedLoop.count === 1 ? "time" : "times"}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {selectedLoop.uniqueAthletes}{" "}
+                    {selectedLoop.uniqueAthletes === 1 ? "athlete" : "athletes"}
+                  </span>
+                  {selectedLoop.avgElevationM !== null && (
+                    <>
+                      <span>·</span>
+                      <span>+{selectedLoop.avgElevationM} m avg</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLoopId(null);
+                  localHighlightIdRef.current = null;
+                  onClearHighlightRoute?.();
+                }}
+                aria-label="Close loop details"
+                className="shrink-0 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] p-1 text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="max-h-[210px] divide-y divide-[var(--border)] overflow-y-auto">
+              {selectedLoop.leaderboard.map((row) => {
+                const color = getTeamColor(row.team, isDark, season);
+                const isBestHighlighted = highlightRoute?.id === row.bestEntry.route.id;
+                return (
+                  <button
+                    key={row.name}
+                    type="button"
+                    onClick={() => {
+                      const rt = row.bestEntry.route;
+                      if (rt.poly && onSelectHighlightRoute) {
+                        localHighlightIdRef.current = rt.id;
+                        onSelectHighlightRoute({
+                          id: rt.id,
+                          name: rt.name,
+                          team: rt.team,
+                          type: rt.type,
+                          title: rt.title ?? "",
+                          dateStr: rt.dateStr,
+                          startTs: rt.startTs ?? 0,
+                          distanceKm: rt.distanceKm,
+                          effort: rt.effort,
+                          bbox: rt.bbox,
+                          poly: rt.poly,
+                        });
+                      }
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors sm:px-6 ${
+                      isBestHighlighted
+                        ? "bg-[var(--surface-subtle)]"
+                        : "hover:bg-[var(--surface-hover)]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AthleteAvatar name={row.name} color={color} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-[12.5px] font-semibold text-[var(--text)]">
+                          {row.name}
+                        </div>
+                        <div className="text-[10.5px] tabular-nums text-[var(--text-subtle)]">
+                          {row.count} {row.count === 1 ? "time" : "times"} · Best{" "}
+                          {formatDateDisplay(row.bestDateStr)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right tabular-nums">
+                      <div className="text-[12.5px] font-bold text-[var(--text)]">
+                        {row.bestTimeMin > 0 ? formatDuration(row.bestTimeMin) : "—"}
+                      </div>
+                      {row.bestPace > 0 && (
+                        <div className="text-[10.5px] text-[var(--text-subtle)]">
+                          {formatPace(row.bestPace)}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Highlighted route banner docked directly below map (hidden when loop card is open) */}
+        {highlightRoute && !selectedLoop && (
           <div
             className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg)]/60 px-4 py-2.5 text-xs sm:px-6"
             style={{ borderLeft: `3px solid ${getTeamColor(highlightRoute.team, isDark, season)}` }}
@@ -2111,6 +2326,7 @@ export function TerritoryView({
                     }
                     const act = activitiesById.get(ev.id);
                     if (act?.poly && onSelectHighlightRoute) {
+                      setSelectedLoopId(null);
                       localHighlightIdRef.current = act.id;
                       onSelectHighlightRoute({
                         id: act.id,
