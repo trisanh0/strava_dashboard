@@ -230,7 +230,7 @@ export function computeRouteLoops(
   const out: RouteLoop[] = [];
   for (let i = 0; i < clusters.length; i++) {
     const cl = clusters[i];
-    if (cl.items.length < 3) continue;
+    if (cl.items.length < 5) continue;
 
     const avgDist =
       cl.items.reduce((sum, r) => sum + r.distanceKm, 0) / cl.items.length;
@@ -331,6 +331,11 @@ export function computeRouteLoops(
     });
   }
 
-  out.sort((a, b) => b.uniqueAthletes - a.uniqueAthletes || b.count - a.count);
+  out.sort(
+    (a, b) =>
+      b.uniqueAthletes - a.uniqueAthletes ||
+      b.count - a.count ||
+      a.label.localeCompare(b.label),
+  );
   return out;
 }

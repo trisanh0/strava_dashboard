@@ -113,7 +113,6 @@ export function TerritoryView({
   const [error, setError] = useState<string | null>(null);
   const [locNoticeDismissed, setLocNoticeDismissed] = useState(false);
   const [selectedLoopId, setSelectedLoopId] = useState<string | null>(null);
-  const [viewportBbox, setViewportBbox] = useState<[number, number, number, number] | null>(null);
 
   const { coords: userCoords, status: locStatus, error: locError, locate: locateUser } =
     useUserLocation();
@@ -992,13 +991,6 @@ export function TerritoryView({
         popup.remove();
       });
 
-      const syncViewportBbox = () => {
-        const b = map.getBounds();
-        setViewportBbox([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
-      };
-      map.on("moveend", syncViewportBbox);
-      syncViewportBbox();
-
       setReadyMap(map);
     });
 
@@ -1313,19 +1305,7 @@ export function TerritoryView({
     return computeRouteLoops(filtered, allActivities);
   }, [dataset, effectiveMode, filterAthlete, filterTeam, allActivities]);
 
-  const visibleLoops = useMemo<RouteLoop[]>(() => {
-    if (allLoops.length === 0) return [];
-    if (!viewportBbox) return allLoops.slice(0, 8);
-    const [w, s, e, n] = viewportBbox;
-    const inView = allLoops.filter(
-      (lp) =>
-        lp.center[0] >= w &&
-        lp.center[0] <= e &&
-        lp.center[1] >= s &&
-        lp.center[1] <= n,
-    );
-    return (inView.length > 0 ? inView : allLoops).slice(0, 8);
-  }, [allLoops, viewportBbox]);
+  const commonRoutes = useMemo<RouteLoop[]>(() => allLoops.slice(0, 12), [allLoops]);
 
   const selectedLoop = useMemo(
     () => (selectedLoopId ? allLoops.find((l) => l.id === selectedLoopId) ?? null : null),
@@ -1979,13 +1959,13 @@ export function TerritoryView({
           )}
         </div>
 
-        {/* Nearby Common Loops chip strip (Heatmap only) */}
-        {effectiveMode === "heatmap" && visibleLoops.length > 0 && (
+        {/* Popular Routes chip strip (Heatmap only, stable order so chips don't jump on navigation) */}
+        {effectiveMode === "heatmap" && commonRoutes.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--bg)]/50 px-4 py-2 no-scrollbar sm:px-6">
             <span className="shrink-0 pr-1 text-[11px] font-semibold text-[var(--text-subtle)]">
-              Loops
+              Routes
             </span>
-            {visibleLoops.map((loop) => {
+            {commonRoutes.map((loop) => {
               const active = selectedLoopId === loop.id;
               return (
                 <button
@@ -2047,7 +2027,7 @@ export function TerritoryView({
                   localHighlightIdRef.current = null;
                   onClearHighlightRoute?.();
                 }}
-                aria-label="Close loop details"
+                aria-label="Close route details"
                 className="shrink-0 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] p-1 text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
               >
                 <X className="h-3.5 w-3.5" />
