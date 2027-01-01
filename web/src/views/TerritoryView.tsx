@@ -7,7 +7,7 @@ import { EmptyState, SegmentedControl } from "../components/ui";
 import { MAP_STYLES } from "../lib/constants";
 import { DEFAULT_MAP_CENTER } from "../lib/geo";
 import { type Activity } from "../lib/data";
-import { colorizeDensityCanvas, heatmapRouteAlpha } from "../lib/heatmap";
+import { HEAT_LUT_DARK, HEAT_LUT_LIGHT, heatmapRouteAlpha } from "../lib/heatmap";
 import { type RouteLoop, computeRouteLoops } from "../lib/loops";
 import { formatDateDisplay, formatDuration, formatEffort, formatPace } from "../lib/metrics";
 import { type LightRouteActivity, decodePolyline } from "../lib/polyline";
@@ -354,20 +354,49 @@ export function TerritoryView({
 
     const fogCanvas = document.createElement("canvas");
     fogCanvasRef.current = fogCanvas;
+    let lastUploadKey = "";
+    let hasUploadedTexture = false;
 
-    const drawFog = (): boolean => {
+    const buildRenderKey = (isMoving: boolean): string => {
+      const p = fogDrawParamsRef.current;
+      const c = map.getCenter();
+      const rect = map.getCanvas().getBoundingClientRect();
+      return [
+        p.mode,
+        p.isDark ? 1 : 0,
+        p.satellite ? 1 : 0,
+        p.filterAthlete ?? "",
+        p.filterTeam ?? "",
+        p.routes.length,
+        isMoving ? 1 : 0,
+        c.lng.toFixed(5),
+        c.lat.toFixed(5),
+        map.getZoom().toFixed(3),
+        map.getBearing().toFixed(1),
+        map.getPitch().toFixed(1),
+        Math.round(rect.width),
+        Math.round(rect.height),
+      ].join("|");
+    };
+
+    const drawFog = (isMoving: boolean): "skip" | "draw" | "upload" => {
       const canvas = fogCanvasRef.current;
       const params = fogDrawParamsRef.current;
-      if (!canvas || params.mode === "none") return false;
+      if (!canvas || params.mode === "none") return "skip";
+
+      const key = buildRenderKey(isMoving);
+      if (hasUploadedTexture && key === lastUploadKey) {
+        return "draw";
+      }
 
       const rect = map.getCanvas().getBoundingClientRect();
       const width = rect.width;
       const height = rect.height;
-      if (width <= 0 || height <= 0) return false;
+      if (width <= 0 || height <= 0) return "skip";
 
       if (params.mode === "heatmap") {
-        // Render thermal density at capped resolution for silky-smooth panning + natural bloom
-        const maxDim = 900;
+        // Render grayscale density ONLY; the WebGL fragment shader performs LUT colorization on GPU
+        const maxDim = isMoving ? 520 : 800;
         const scale = Math.min(1, maxDim / Math.max(width, height));
         const targetW = Math.max(1, Math.round(width * scale));
         const targetH = Math.max(1, Math.round(height * scale));
@@ -375,8 +404,8 @@ export function TerritoryView({
           canvas.width = targetW;
           canvas.height = targetH;
         }
-        const hctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!hctx) return false;
+        const hctx = canvas.getContext("2d");
+        if (!hctx) return "skip";
 
         hctx.setTransform(1, 0, 0, 1, 0, 0);
         hctx.clearRect(0, 0, targetW, targetH);
@@ -410,7 +439,11 @@ export function TerritoryView({
           }
           if (route.coords.length >= 2) visible.push(route);
         }
-        if (visible.length === 0) return false;
+        if (visible.length === 0) {
+          lastUploadKey = key;
+          hasUploadedTexture = false;
+          return "skip";
+        }
 
         const coreAlpha = heatmapRouteAlpha(visible.length);
         const glowAlpha = coreAlpha * 0.42;
@@ -418,6 +451,7 @@ export function TerritoryView({
         const glowWidth = coreWidth * 2.8;
         const glowStyle = `rgba(0,0,0,${glowAlpha.toFixed(4)})`;
         const coreStyle = `rgba(0,0,0,${coreAlpha.toFixed(4)})`;
+        const minSegSq = isMoving ? 4.5 : 2.25;
 
         hctx.lineCap = "round";
         hctx.lineJoin = "round";
@@ -450,7 +484,7 @@ export function TerritoryView({
             } else {
               const dx = x - lastX;
               const dy = y - lastY;
-              if (i === len - 1 || dx * dx + dy * dy >= 1.5) {
+              if (i === len - 1 || dx * dx + dy * dy >= minSegSq) {
                 hctx.lineTo(x, y);
                 lastX = x;
                 lastY = y;
@@ -466,17 +500,13 @@ export function TerritoryView({
           hctx.stroke();
         }
 
-        colorizeDensityCanvas(
-          hctx,
-          targetW,
-          targetH,
-          params.isDark,
-          params.hasHighlight ? 0.28 : 1,
-        );
-        return true;
+        lastUploadKey = key;
+        hasUploadedTexture = true;
+        return "upload";
       }
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Soft-feathered Fog of World: cap DPR slightly lower while panning on 3x Retina displays
+      const dpr = Math.min(window.devicePixelRatio || 1, isMoving ? 1.15 : 1.5);
       const targetW = Math.round(width * dpr);
       const targetH = Math.round(height * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -485,7 +515,7 @@ export function TerritoryView({
       }
 
       const ctx = canvas.getContext("2d");
-      if (!ctx) return false;
+      if (!ctx) return "skip";
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -581,7 +611,9 @@ export function TerritoryView({
         ctx.strokeStyle = "rgba(0,0,0,1)";
         ctx.stroke(path);
       }
-      return true;
+      lastUploadKey = key;
+      hasUploadedTexture = true;
+      return "upload";
     };
 
     const ro = new ResizeObserver(() => {
@@ -632,12 +664,28 @@ export function TerritoryView({
         paint: { "raster-opacity": 0.75 },
       });
 
-      // Screen-space Fog of World custom WebGL layer inserted below labels and highlighted routes
+      // Screen-space Fog / Thermal Heatmap custom WebGL layer inserted below labels and highlighted routes
       let fogProgram: WebGLProgram | null = null;
       let fogBuffer: WebGLBuffer | null = null;
       let fogTexture: WebGLTexture | null = null;
+      let lutDarkTex: WebGLTexture | null = null;
+      let lutLightTex: WebGLTexture | null = null;
       let fogAPos = -1;
       let fogUTex: WebGLUniformLocation | null = null;
+      let fogULut: WebGLUniformLocation | null = null;
+      let fogUMode: WebGLUniformLocation | null = null;
+      let fogUDim: WebGLUniformLocation | null = null;
+
+      const createLutTexture = (gl: WebGLRenderingContext | WebGL2RenderingContext, data: Uint8Array) => {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        return tex;
+      };
 
       const fogCustomLayer: maplibregl.CustomLayerInterface = {
         id: "fog-canvas-layer",
@@ -646,8 +694,26 @@ export function TerritoryView({
         onAdd(_m, gl) {
           const vsSrc =
             "attribute vec2 a_pos; varying vec2 v_uv; void main() { v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5); gl_Position = vec4(a_pos, 0.0, 1.0); }";
-          const fsSrc =
-            "precision mediump float; uniform sampler2D u_tex; varying vec2 v_uv; void main() { gl_FragColor = texture2D(u_tex, v_uv); }";
+          const fsSrc = [
+            "precision mediump float;",
+            "uniform sampler2D u_tex;",
+            "uniform sampler2D u_lut;",
+            "uniform float u_mode;",
+            "uniform float u_dim;",
+            "varying vec2 v_uv;",
+            "void main() {",
+            "  vec4 raw = texture2D(u_tex, v_uv);",
+            "  if (u_mode > 0.5) {",
+            "    float d = raw.a;",
+            "    if (d <= 0.002) discard;",
+            "    vec4 c = texture2D(u_lut, vec2(d, 0.5));",
+            "    float a = c.a * u_dim;",
+            "    gl_FragColor = vec4(c.rgb * a, a);",
+            "  } else {",
+            "    gl_FragColor = raw;",
+            "  }",
+            "}",
+          ].join("\n");
           const vs = gl.createShader(gl.VERTEX_SHADER)!;
           gl.shaderSource(vs, vsSrc);
           gl.compileShader(vs);
@@ -663,6 +729,9 @@ export function TerritoryView({
           fogProgram = prog;
           fogAPos = gl.getAttribLocation(prog, "a_pos");
           fogUTex = gl.getUniformLocation(prog, "u_tex");
+          fogULut = gl.getUniformLocation(prog, "u_lut");
+          fogUMode = gl.getUniformLocation(prog, "u_mode");
+          fogUDim = gl.getUniformLocation(prog, "u_dim");
 
           fogBuffer = gl.createBuffer();
           gl.bindBuffer(gl.ARRAY_BUFFER, fogBuffer);
@@ -678,16 +747,34 @@ export function TerritoryView({
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+          lutDarkTex = createLutTexture(gl, HEAT_LUT_DARK);
+          lutLightTex = createLutTexture(gl, HEAT_LUT_LIGHT);
         },
         render(gl) {
-          if (!fogProgram || !fogBuffer || !fogTexture || !drawFog()) return;
+          if (!fogProgram || !fogBuffer || !fogTexture) return;
+          const isMoving = map.isMoving();
+          const status = drawFog(isMoving);
+          if (status === "skip") return;
+
+          const p = fogDrawParamsRef.current;
           gl.useProgram(fogProgram);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, p.isDark ? lutDarkTex : lutLightTex);
+          gl.uniform1i(fogULut, 1);
+
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, fogTexture);
-          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fogCanvas);
-          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          if (status === "upload") {
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fogCanvas);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          }
           gl.uniform1i(fogUTex, 0);
+
+          gl.uniform1f(fogUMode, p.mode === "heatmap" ? 1.0 : 0.0);
+          gl.uniform1f(fogUDim, p.mode === "heatmap" && p.hasHighlight ? 0.28 : 1.0);
+
           gl.bindBuffer(gl.ARRAY_BUFFER, fogBuffer);
           gl.enableVertexAttribArray(fogAPos);
           gl.vertexAttribPointer(fogAPos, 2, gl.FLOAT, false, 0, 0);
@@ -696,15 +783,20 @@ export function TerritoryView({
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         },
         onRemove(_m, gl) {
+          if (lutLightTex) gl.deleteTexture(lutLightTex);
+          if (lutDarkTex) gl.deleteTexture(lutDarkTex);
           if (fogTexture) gl.deleteTexture(fogTexture);
           if (fogBuffer) gl.deleteBuffer(fogBuffer);
           if (fogProgram) gl.deleteProgram(fogProgram);
+          lutLightTex = null;
+          lutDarkTex = null;
           fogTexture = null;
           fogBuffer = null;
           fogProgram = null;
         },
       };
       map.addLayer(fogCustomLayer, "satellite-labels");
+      map.on("moveend", () => map.triggerRepaint());
 
       map.addSource("territory-hexes", {
         type: "geojson",
@@ -1017,16 +1109,17 @@ export function TerritoryView({
     if (!hexSrc) return;
     const routesSrc = map.getSource("territory-routes") as maplibregl.GeoJSONSource | undefined;
     const fogSrc = map.getSource("territory-fog") as maplibregl.GeoJSONSource | undefined;
-    hexSrc.setData(state.hexGeoJson);
-    routesSrc?.setData(state.routesGeoJson);
-    fogSrc?.setData(state.fogMaskGeoJson ?? EMPTY_FC);
-
     const isFog = effectiveMode === "fog";
     const isSmoothFog = isFog && hasRoutes;
     const isHexFog = isFog && !hasRoutes;
     const isHeatmap = effectiveMode === "heatmap";
     const isHexTurf = !isFog && !isHeatmap;
     const showSatellite = isFog && fogBasemap === "satellite";
+
+    // Only push GeoJSON into MapLibre's worker when those layers are actually visible
+    hexSrc.setData(isHexTurf || isHexFog ? state.hexGeoJson : EMPTY_FC);
+    routesSrc?.setData(EMPTY_FC);
+    fogSrc?.setData(isHexFog ? (state.fogMaskGeoJson ?? EMPTY_FC) : EMPTY_FC);
 
     map.setLayoutProperty("satellite-imagery", "visibility", showSatellite ? "visible" : "none");
     map.setLayoutProperty("satellite-labels", "visibility", showSatellite ? "visible" : "none");

@@ -20,10 +20,11 @@ const LIGHT_STOPS: readonly ColorStop[] = [
   [1.0, 102, 12, 42, 255],
 ];
 
-function buildLut(stops: readonly ColorStop[]): Uint8ClampedArray {
-  const lut = new Uint8ClampedArray(256 * 4);
+function buildLut(stops: readonly ColorStop[]): Uint8Array {
+  const lut = new Uint8Array(256 * 4);
   for (let i = 0; i < 256; i++) {
-    const t = i / 255;
+    // Bake gamma lift directly into the LUT (zero Math.pow per pixel at render time)
+    const t = Math.pow(i / 255, 0.78);
     let lo = stops[0];
     let hi = stops[stops.length - 1];
     for (let s = 0; s < stops.length - 1; s++) {
@@ -44,8 +45,8 @@ function buildLut(stops: readonly ColorStop[]): Uint8ClampedArray {
   return lut;
 }
 
-const DARK_LUT = buildLut(DARK_STOPS);
-const LIGHT_LUT = buildLut(LIGHT_STOPS);
+export const HEAT_LUT_DARK = buildLut(DARK_STOPS);
+export const HEAT_LUT_LIGHT = buildLut(LIGHT_STOPS);
 
 /**
  * Compute per-route stroke opacity so sparse areas remain clear while busy corridors
@@ -70,13 +71,12 @@ export function colorizeDensityCanvas(
   if (width <= 0 || height <= 0) return;
   const img = ctx.getImageData(0, 0, width, height);
   const data = img.data;
-  const lut = isDark ? DARK_LUT : LIGHT_LUT;
+  const lut = isDark ? HEAT_LUT_DARK : HEAT_LUT_LIGHT;
 
   for (let p = 0; p < data.length; p += 4) {
     const rawA = data[p + 3];
     if (rawA === 0) continue;
-    // Slight gamma lift so 2-3 overlapping runs already warm up visibly
-    const idx = Math.min(255, Math.round(Math.pow(rawA / 255, 0.78) * 255)) * 4;
+    const idx = rawA * 4;
     data[p] = lut[idx];
     data[p + 1] = lut[idx + 1];
     data[p + 2] = lut[idx + 2];
