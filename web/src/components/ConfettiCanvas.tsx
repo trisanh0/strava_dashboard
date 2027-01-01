@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { type SeasonConfig, getTeamColor } from "../lib/seasons";
+import { type SeasonConfig, getTeamColor, getTeamMapRamp } from "../lib/seasons";
 
 interface ConfettiCanvasProps {
   enabled: boolean;
   isDark: boolean;
   season: SeasonConfig;
+  winningTeam?: string | null;
 }
 
 interface Particle {
@@ -26,16 +27,45 @@ interface Particle {
   ambient: boolean;
 }
 
-const DARK_ACCENTS = ["#38bdf8", "#f59e0b", "#34d399", "#f8fafc"];
-const LIGHT_ACCENTS = ["#0284c7", "#d97706", "#059669", "#475569"];
+const DARK_ACCENTS = ["#fbbf24", "#f8fafc", "#cbd5e1"];
+const LIGHT_ACCENTS = ["#d97706", "#f59e0b", "#e2e8f0"];
 
-function getSeasonPalette(season: SeasonConfig, isDark: boolean): string[] {
+function getSeasonPalette(
+  season: SeasonConfig,
+  isDark: boolean,
+  winningTeam: string | null,
+): string[] {
+  const accents = isDark ? DARK_ACCENTS : LIGHT_ACCENTS;
+  if (winningTeam && season.teams.some((t) => t.id === winningTeam)) {
+    const winBase = getTeamColor(winningTeam, isDark, season);
+    const ramp = getTeamMapRamp(winningTeam, isDark, season);
+    const winBright = isDark ? ramp[3] : ramp[1];
+    const winDeep = isDark ? ramp[1] : ramp[3];
+    const others = season.teams
+      .filter((t) => t.id !== winningTeam)
+      .map((t) => getTeamColor(t.id, isDark, season));
+    // Heavily weighted toward winning team shades, with gold/light sparkle and a small nod to runners-up
+    return [
+      winBase,
+      winBase,
+      winBase,
+      winBase,
+      winBase,
+      winBright,
+      winBright,
+      winDeep,
+      winDeep,
+      accents[0],
+      accents[1],
+      ...others.slice(0, 1),
+    ];
+  }
   const teamColors = season.teams.map((t) => getTeamColor(t.id, isDark, season));
-  return [...teamColors, ...(isDark ? DARK_ACCENTS : LIGHT_ACCENTS)];
+  return [...teamColors, ...accents];
 }
 
-const BURST_COUNT = 96;
-const AMBIENT_COUNT = 24;
+const BURST_COUNT = 190;
+const AMBIENT_COUNT = 52;
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -52,29 +82,30 @@ function makeBurstParticle(w: number, h: number, palette: string[], origin: "lef
   let vy = rand(-180, -40);
 
   if (origin === "left") {
-    x = w * rand(0.06, 0.22);
-    y = h * rand(0.04, 0.16);
-    vx = rand(120, 420);
-    vy = rand(-260, -60);
+    x = w * rand(0.05, 0.24);
+    y = h * rand(0.03, 0.16);
+    vx = rand(120, 440);
+    vy = rand(-280, -60);
   } else if (origin === "right") {
-    x = w * rand(0.78, 0.94);
-    y = h * rand(0.04, 0.16);
-    vx = rand(-420, -120);
-    vy = rand(-260, -60);
+    x = w * rand(0.76, 0.95);
+    y = h * rand(0.03, 0.16);
+    vx = rand(-440, -120);
+    vy = rand(-280, -60);
   } else {
-    x = w * rand(0.32, 0.68);
+    x = w * rand(0.28, 0.72);
     y = h * rand(0.0, 0.1);
-    vx = rand(-240, 240);
-    vy = rand(-220, -50);
+    vx = rand(-260, 260);
+    vy = rand(-240, -50);
   }
 
+  const isRibbon = Math.random() < 0.22;
   return {
     x,
     y,
     vx,
     vy,
-    w: rand(6, 10),
-    h: rand(3.5, 6),
+    w: isRibbon ? rand(10, 16) : rand(6, 10.5),
+    h: isRibbon ? rand(2.5, 4) : rand(3.5, 6),
     rotation: rand(0, Math.PI * 2),
     rotSpeed: rand(-6, 6),
     tilt: rand(0, Math.PI * 2),
@@ -83,19 +114,20 @@ function makeBurstParticle(w: number, h: number, palette: string[], origin: "lef
     swayFreq: rand(1.4, 2.8),
     swayAmp: rand(12, 26),
     color: pick(palette),
-    alpha: rand(0.78, 0.95),
+    alpha: rand(0.8, 0.96),
     ambient: false,
   };
 }
 
 function makeAmbientParticle(w: number, h: number, palette: string[], isDark: boolean, startAbove: boolean): Particle {
+  const isRibbon = Math.random() < 0.2;
   return {
     x: rand(0, w),
     y: startAbove ? rand(-160, -12) : rand(-h * 0.6, h),
     vx: rand(-10, 10),
     vy: rand(26, 52),
-    w: rand(5, 8.5),
-    h: rand(3, 5),
+    w: isRibbon ? rand(9, 14) : rand(5, 8.5),
+    h: isRibbon ? rand(2.2, 3.6) : rand(3, 5),
     rotation: rand(0, Math.PI * 2),
     rotSpeed: rand(-1.8, 1.8),
     tilt: rand(0, Math.PI * 2),
@@ -104,17 +136,24 @@ function makeAmbientParticle(w: number, h: number, palette: string[], isDark: bo
     swayFreq: rand(0.7, 1.4),
     swayAmp: rand(16, 34),
     color: pick(palette),
-    alpha: isDark ? rand(0.42, 0.62) : rand(0.5, 0.72),
+    alpha: isDark ? rand(0.46, 0.68) : rand(0.54, 0.78),
     ambient: true,
   };
 }
 
-export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps) {
+export function ConfettiCanvas({
+  enabled,
+  isDark,
+  season,
+  winningTeam = null,
+}: ConfettiCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDarkRef = useRef(isDark);
   const seasonRef = useRef(season);
+  const winningTeamRef = useRef(winningTeam);
   isDarkRef.current = isDark;
   seasonRef.current = season;
+  winningTeamRef.current = winningTeam;
 
   useEffect(() => {
     if (!enabled) return;
@@ -138,7 +177,11 @@ export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps)
     };
     resize();
 
-    const palette = getSeasonPalette(seasonRef.current, isDarkRef.current);
+    const palette = getSeasonPalette(
+      seasonRef.current,
+      isDarkRef.current,
+      winningTeamRef.current,
+    );
     const particles: Particle[] = [];
 
     for (let i = 0; i < BURST_COUNT; i++) {
@@ -164,9 +207,13 @@ export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps)
       elapsed += dt;
 
       // Ease in gentle ambient slow fall once initial burst starts petering out
-      if (elapsed > 1.2 && ambientSpawned < AMBIENT_COUNT) {
-        const curPalette = getSeasonPalette(seasonRef.current, isDarkRef.current);
-        const targetAmbient = Math.min(AMBIENT_COUNT, Math.floor((elapsed - 1.2) * 7));
+      if (elapsed > 1.0 && ambientSpawned < AMBIENT_COUNT) {
+        const curPalette = getSeasonPalette(
+          seasonRef.current,
+          isDarkRef.current,
+          winningTeamRef.current,
+        );
+        const targetAmbient = Math.min(AMBIENT_COUNT, Math.floor((elapsed - 1.0) * 14));
         while (ambientSpawned < targetAmbient) {
           particles.push(makeAmbientParticle(width, height, curPalette, isDarkRef.current, true));
           ambientSpawned++;
@@ -211,11 +258,15 @@ export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps)
           p.y += p.vy * dt;
 
           if (p.y > height + 20) {
-            const curPalette = getSeasonPalette(seasonRef.current, isDarkRef.current);
+            const curPalette = getSeasonPalette(
+              seasonRef.current,
+              isDarkRef.current,
+              winningTeamRef.current,
+            );
             p.x = rand(0, width);
             p.y = rand(-48, -12);
             p.color = pick(curPalette);
-            p.alpha = isDarkRef.current ? rand(0.42, 0.62) : rand(0.5, 0.72);
+            p.alpha = isDarkRef.current ? rand(0.46, 0.68) : rand(0.54, 0.78);
           } else if (p.x < -30) {
             p.x = width + 20;
           } else if (p.x > width + 30) {
@@ -249,7 +300,7 @@ export function ConfettiCanvas({ enabled, isDark, season }: ConfettiCanvasProps)
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled]);
+  }, [enabled, winningTeam]);
 
   if (!enabled) return null;
 

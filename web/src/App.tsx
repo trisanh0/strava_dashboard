@@ -5,7 +5,7 @@ import { AthleteDrawer } from "./components/AthleteDrawer";
 import { ConfettiCanvas } from "./components/ConfettiCanvas";
 import { IdentityPicker } from "./components/IdentityPicker";
 import { type Activity, getNzToday, loadActivities } from "./lib/data";
-import { computeRosterByTeam } from "./lib/metrics";
+import { computeRosterByTeam, computeTeamStandings } from "./lib/metrics";
 import {
   type LightRouteActivity,
   invalidateLightRoutesCache,
@@ -18,6 +18,7 @@ import {
   type SeasonConfig,
   getActiveSeasonYear,
   getSeason,
+  isTeamSeason,
 } from "./lib/seasons";
 import { HomeView } from "./views/HomeView";
 import { SeasonView } from "./views/SeasonView";
@@ -292,6 +293,19 @@ export function App() {
     [activities, reviewSeason.year],
   );
 
+  const reviewWinningTeam = useMemo(() => {
+    if (!isTeamSeason(reviewSeason) || reviewYearActivities.length === 0) return null;
+    const teamStandings = computeTeamStandings(reviewYearActivities);
+    if (teamStandings.length === 0) return null;
+    if (
+      teamStandings.length >= 2 &&
+      Math.abs(teamStandings[0].effort - teamStandings[1].effort) < 0.001
+    ) {
+      return null;
+    }
+    return teamStandings[0].team;
+  }, [reviewSeason, reviewYearActivities]);
+
   const rosterByTeam = useMemo(
     () => computeRosterByTeam(yearActivities, season),
     [yearActivities, season],
@@ -453,7 +467,12 @@ export function App() {
 
   return (
     <>
-      <ConfettiCanvas enabled={confettiEnabled} isDark={isDark} season={season} />
+      <ConfettiCanvas
+        enabled={confettiEnabled}
+        isDark={isDark}
+        season={reviewSeason}
+        winningTeam={reviewWinningTeam}
+      />
 
       <AppShell
         season={season}

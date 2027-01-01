@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, Link2 } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, Link2, Trophy } from "lucide-react";
 import type * as echarts from "echarts";
 import { AthleteAvatar } from "../components/AthleteAvatar";
 import { EChart, chartThemeColors } from "../components/EChart";
@@ -473,9 +473,12 @@ export function ReplayView({
   const teamBColor = teamBId ? getTeamColor(teamBId, isDark, season) : isDark ? "#3B82F6" : "#2563EB";
   const teamAPts = frame?.teamEffort[teamAId] ?? 0;
   const teamBPts = frame?.teamEffort[teamBId] ?? 0;
-  const leadTeamId = teamAPts >= teamBPts ? teamAId : teamBId;
+  const isTie = Math.abs(teamAPts - teamBPts) < 0.001;
+  const aWon = !isTie && teamAPts > teamBPts;
+  const bWon = !isTie && teamBPts > teamAPts;
+  const leadTeamId = isTie ? null : aWon ? teamAId : teamBId;
   const leadTeamColor = leadTeamId ? getTeamColor(leadTeamId, isDark, season) : teamAColor;
-  const leadTeamLabel = teamAPts >= teamBPts ? teamAShort : teamBShort;
+  const leadTeamLabel = aWon ? teamAShort : teamBShort;
   const leadDiff = Math.abs(teamAPts - teamBPts);
   const monthsElapsed = frame ? frame.monthNum : 12;
   const peakALead = teamAId ? replayIndex.peakLeadByTeam[teamAId] ?? null : null;
@@ -520,17 +523,39 @@ export function ReplayView({
         <>
           {/* 1. Final Team Scoreboard */}
           {hasTeams && (
-            <section className="border-b border-[var(--border)]">
+            <section
+              className="relative border-b border-[var(--border)]"
+              style={
+                !isTie
+                  ? {
+                      borderTop: `2px solid ${leadTeamColor}`,
+                      background: `linear-gradient(180deg, ${leadTeamColor}14 0%, transparent 62%)`,
+                    }
+                  : undefined
+              }
+            >
               <div className="px-4 py-5 sm:px-6 sm:py-6">
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
+                  <div className={`flex items-center gap-3 ${bWon ? "opacity-75" : ""}`}>
                     <span
-                      className="h-11 w-[3px] shrink-0"
+                      className={`shrink-0 ${aWon ? "h-12 w-[4px]" : "h-10 w-[3px]"}`}
                       style={{ backgroundColor: teamAColor }}
                     />
                     <div>
-                      <div className="text-xs font-medium text-[var(--text-muted)]">
-                        {teamALabel}
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                        <span>{teamALabel}</span>
+                        {aWon && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                            style={{
+                              backgroundColor: `${teamAColor}22`,
+                              color: teamAColor,
+                            }}
+                          >
+                            <Trophy className="h-2.5 w-2.5" />
+                            Winner
+                          </span>
+                        )}
                       </div>
                       <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums text-[var(--text)] sm:text-[56px]">
                         {formatEffort(teamAPts)}
@@ -547,26 +572,41 @@ export function ReplayView({
                       onClick={scrollToReviewRace}
                       className="inline-flex items-center gap-2 rounded-[3px] border px-3 py-1.5 text-xs font-bold tabular-nums transition-opacity hover:opacity-85"
                       style={{
-                        borderColor: `${leadTeamColor}66`,
-                        backgroundColor: `${leadTeamColor}16`,
+                        borderColor: isTie ? "var(--border-strong)" : `${leadTeamColor}80`,
+                        backgroundColor: isTie ? "var(--surface-subtle)" : `${leadTeamColor}1e`,
                         color: isDark ? "#fafafa" : "#09090b",
                       }}
                     >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: leadTeamColor }}
-                      />
-                      {leadTeamLabel} +{formatEffort(leadDiff)}
+                      {!isTie && (
+                        <Trophy className="h-3.5 w-3.5 shrink-0" style={{ color: leadTeamColor }} />
+                      )}
+                      {isTie
+                        ? "Dead heat · Tie"
+                        : `${leadTeamLabel} win · +${formatEffort(leadDiff)}`}
                     </button>
                     <div className="mt-1.5 text-[11px] text-[var(--text-subtle)]">
                       Final · {frame ? formatDateDisplay(frame.dateStr) : String(year)}
                     </div>
                   </div>
 
-                  <div className="order-2 flex items-center gap-3 text-right sm:order-3">
+                  <div
+                    className={`order-2 flex items-center gap-3 text-right sm:order-3 ${aWon ? "opacity-75" : ""}`}
+                  >
                     <div>
-                      <div className="text-xs font-medium text-[var(--text-muted)]">
-                        {teamBLabel}
+                      <div className="flex items-center justify-end gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                        {bWon && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-[3px] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                            style={{
+                              backgroundColor: `${teamBColor}22`,
+                              color: teamBColor,
+                            }}
+                          >
+                            <Trophy className="h-2.5 w-2.5" />
+                            Winner
+                          </span>
+                        )}
+                        <span>{teamBLabel}</span>
                       </div>
                       <div className="font-display text-[40px] font-extrabold leading-[0.95] tracking-tight tabular-nums text-[var(--text)] sm:text-[56px]">
                         {formatEffort(teamBPts)}
@@ -576,7 +616,7 @@ export function ReplayView({
                       </div>
                     </div>
                     <span
-                      className="h-11 w-[3px] shrink-0"
+                      className={`shrink-0 ${bWon ? "h-12 w-[4px]" : "h-10 w-[3px]"}`}
                       style={{ backgroundColor: teamBColor }}
                     />
                   </div>
