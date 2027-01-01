@@ -775,7 +775,7 @@ export function TerritoryView({
   // Update hex colors when season or theme changes on a mounted map
   useEffect(() => {
     const map = readyMap;
-    if (!map || map !== mapRef.current || !map.isStyleLoaded()) return;
+    if (!map || map !== mapRef.current) return;
     if (!map.getLayer("hex-fill")) return;
     const contestedRamp: [string, string, string, string] = isDark
       ? ["#3f3f46", "#52525b", "#71717a", "#a1a1aa"]
@@ -791,56 +791,43 @@ export function TerritoryView({
   useEffect(() => {
     const map = readyMap;
     if (!map || map !== mapRef.current) return;
+    if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
 
-    const apply = () => {
-      if (!map.isStyleLoaded()) return;
-      if (!map.getLayer("routes-glow") || !map.getLayer("routes-core")) return;
-
-      map.setPaintProperty("routes-glow", "line-color", heatmapGlowColor);
-      map.setPaintProperty("routes-glow", "line-width", [
-        "interpolate",
-        ["linear"],
-        ["zoom"],
-        10,
-        2.6,
-        15,
-        5.8,
-      ]);
-      map.setPaintProperty("routes-glow", "line-blur", 2.5);
-      map.setPaintProperty(
-        "routes-glow",
-        "line-opacity",
-        highlightRoute
-          ? 0.025
-          : ["case", ["get", "isFocused"], isDark ? 0.22 : 0.16, isDark ? 0.065 : 0.05],
-      );
-      map.setPaintProperty("routes-core", "line-color", heatmapCoreColor);
-      map.setPaintProperty("routes-core", "line-width", [
-        "interpolate",
-        ["linear"],
-        ["zoom"],
-        10,
-        0.85,
-        15,
-        1.8,
-      ]);
-      map.setPaintProperty(
-        "routes-core",
-        "line-opacity",
-        highlightRoute
-          ? 0.09
-          : ["case", ["get", "isFocused"], isDark ? 0.64 : 0.56, isDark ? 0.18 : 0.16],
-      );
-    };
-
-    if (map.isStyleLoaded()) {
-      apply();
-      return;
-    }
-    map.once("idle", apply);
-    return () => {
-      map.off("idle", apply);
-    };
+    map.setPaintProperty("routes-glow", "line-color", heatmapGlowColor);
+    map.setPaintProperty("routes-glow", "line-width", [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      10,
+      2.6,
+      15,
+      5.8,
+    ]);
+    map.setPaintProperty("routes-glow", "line-blur", 2.5);
+    map.setPaintProperty(
+      "routes-glow",
+      "line-opacity",
+      highlightRoute
+        ? 0.025
+        : ["case", ["get", "isFocused"], isDark ? 0.22 : 0.16, isDark ? 0.065 : 0.05],
+    );
+    map.setPaintProperty("routes-core", "line-color", heatmapCoreColor);
+    map.setPaintProperty("routes-core", "line-width", [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      10,
+      0.85,
+      15,
+      1.8,
+    ]);
+    map.setPaintProperty(
+      "routes-core",
+      "line-opacity",
+      highlightRoute
+        ? 0.09
+        : ["case", ["get", "isFocused"], isDark ? 0.64 : 0.56, isDark ? 0.18 : 0.16],
+    );
   }, [readyMap, isDark, heatmapGlowColor, heatmapCoreColor, highlightRoute]);
 
   const computeRouteBounds = useCallback(
@@ -881,35 +868,26 @@ export function TerritoryView({
     const map = readyMap;
     if (!map || map !== mapRef.current) return;
     const src = map.getSource("highlighted-route") as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
 
     if (!highlightRoute) {
-      src?.setData(EMPTY_FC);
-      const hideLayers = () => {
-        if (!map.isStyleLoaded()) return;
-        if (map.getLayer("highlighted-route-glow")) {
-          map.setLayoutProperty("highlighted-route-glow", "visibility", "none");
-        }
-        if (map.getLayer("highlighted-route-casing")) {
-          map.setLayoutProperty("highlighted-route-casing", "visibility", "none");
-        }
-        if (map.getLayer("highlighted-route-core")) {
-          map.setLayoutProperty("highlighted-route-core", "visibility", "none");
-        }
-      };
-      if (map.isStyleLoaded()) {
-        hideLayers();
-        return;
+      src.setData(EMPTY_FC);
+      if (map.getLayer("highlighted-route-glow")) {
+        map.setLayoutProperty("highlighted-route-glow", "visibility", "none");
       }
-      map.once("idle", hideLayers);
-      return () => {
-        map.off("idle", hideLayers);
-      };
+      if (map.getLayer("highlighted-route-casing")) {
+        map.setLayoutProperty("highlighted-route-casing", "visibility", "none");
+      }
+      if (map.getLayer("highlighted-route-core")) {
+        map.setLayoutProperty("highlighted-route-core", "visibility", "none");
+      }
+      return;
     }
 
     const coords = decodePolyline(highlightRoute.poly);
     if (coords.length < 2) return;
 
-    src?.setData({
+    src.setData({
       type: "FeatureCollection",
       features: [
         {
@@ -923,38 +901,30 @@ export function TerritoryView({
     const color = getTeamColor(highlightRoute.team, isDark, season);
     const bounds = computeRouteBounds(highlightRoute.poly);
 
-    const applyLayers = () => {
-      if (!map.isStyleLoaded()) return;
-      if (map.getLayer("highlighted-route-glow")) {
-        map.setPaintProperty("highlighted-route-glow", "line-color", color);
-        map.setLayoutProperty("highlighted-route-glow", "visibility", "visible");
-      }
-      if (map.getLayer("highlighted-route-casing")) {
-        map.setPaintProperty("highlighted-route-casing", "line-color", isDark ? "#0a0a0c" : "#ffffff");
-        map.setLayoutProperty("highlighted-route-casing", "visibility", "visible");
-      }
-      if (map.getLayer("highlighted-route-core")) {
-        map.setPaintProperty("highlighted-route-core", "line-color", color);
-        map.setLayoutProperty("highlighted-route-core", "visibility", "visible");
-      }
-      if (bounds) {
-        initialFitDoneRef.current = true;
-        map.fitBounds(bounds, {
-          padding: { top: 68, bottom: 56, left: 56, right: 56 },
-          maxZoom: 15,
-          duration: 600,
-        });
-      }
-    };
-
-    if (map.isStyleLoaded()) {
-      applyLayers();
-      return;
+    if (map.getLayer("highlighted-route-glow")) {
+      map.setPaintProperty("highlighted-route-glow", "line-color", color);
+      map.setPaintProperty("highlighted-route-glow", "line-opacity", 0.45);
+      map.setLayoutProperty("highlighted-route-glow", "visibility", "visible");
     }
-    map.once("idle", applyLayers);
-    return () => {
-      map.off("idle", applyLayers);
-    };
+    if (map.getLayer("highlighted-route-casing")) {
+      map.setPaintProperty("highlighted-route-casing", "line-color", isDark ? "#0a0a0c" : "#ffffff");
+      map.setPaintProperty("highlighted-route-casing", "line-opacity", 0.92);
+      map.setLayoutProperty("highlighted-route-casing", "visibility", "visible");
+    }
+    if (map.getLayer("highlighted-route-core")) {
+      map.setPaintProperty("highlighted-route-core", "line-color", color);
+      map.setPaintProperty("highlighted-route-core", "line-opacity", 1);
+      map.setLayoutProperty("highlighted-route-core", "visibility", "visible");
+    }
+    if (bounds) {
+      initialFitDoneRef.current = true;
+      map.stop();
+      map.fitBounds(bounds, {
+        padding: { top: 68, bottom: 56, left: 56, right: 56 },
+        maxZoom: 15,
+        duration: 600,
+      });
+    }
   }, [readyMap, highlightRoute, isDark, season, computeRouteBounds]);
 
   const flyToBounds = (bounds: [[number, number], [number, number]] | null) => {
@@ -1130,6 +1100,7 @@ export function TerritoryView({
                 const bounds = computeRouteBounds(highlightRoute.poly);
                 const map = mapRef.current;
                 if (map && bounds) {
+                  map.stop();
                   map.fitBounds(bounds, {
                     padding: { top: 68, bottom: 56, left: 56, right: 56 },
                     maxZoom: 15,
