@@ -2086,7 +2086,7 @@ export function TerritoryView({
         {effectiveMode === "heatmap" && commonRoutes.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--bg)]/50 px-4 py-2 no-scrollbar sm:px-6">
             <span className="shrink-0 pr-1 text-[11px] font-semibold text-[var(--text-subtle)]">
-              Routes
+              Nearby Routes
             </span>
             {commonRoutes.map((loop) => {
               const active = selectedLoopId === loop.id;
