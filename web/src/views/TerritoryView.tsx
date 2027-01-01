@@ -2125,7 +2125,9 @@ export function TerritoryView({
                   {selectedLoop.label}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
-                  <span>{selectedLoop.sport}</span>
+                  <span>{selectedLoop.neighborhood}</span>
+                  <span>·</span>
+                  <span>{selectedLoop.shape}</span>
                   <span>·</span>
                   <span>
                     {selectedLoop.count} {selectedLoop.count === 1 ? "time" : "times"}

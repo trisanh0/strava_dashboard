@@ -1,9 +1,11 @@
 import { approxDistKm } from "./geo";
 import type { Activity } from "./data";
+import { decodePolyline } from "./polyline";
 import type { TerritoryActivity } from "./territory";
 import { LOCKED_RESOLUTION } from "./territory";
 
 export type LoopSport = "Run" | "Ride" | "Hike" | "Walk";
+export type LoopShape = "Loop" | "Out & back" | "One way";
 
 export interface LoopRunEntry {
   route: TerritoryActivity;
@@ -28,6 +30,7 @@ export interface RouteLoop {
   label: string;
   neighborhood: string;
   sport: LoopSport;
+  shape: LoopShape;
   count: number;
   uniqueAthletes: number;
   avgDistanceKm: number;
@@ -130,6 +133,119 @@ function routeBounds(act: TerritoryActivity): [[number, number], [number, number
     [minLon, minLat],
     [maxLon, maxLat],
   ];
+}
+
+function detectRouteShape(act: TerritoryActivity): LoopShape {
+  const coords =
+    act.coords && act.coords.length >= 4
+      ? act.coords
+      : act.poly
+        ? decodePolyline(act.poly)
+        : [];
+  if (coords.length < 4) return "Loop";
+
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  const startEndKm = approxDistKm(first[1], first[0], last[1], last[0]);
+  const distKm = Math.max(0.1, act.distanceKm);
+
+  // Start and end well separated → one-way route
+  if (startEndKm > 0.35 && startEndKm / distKm > 0.15) {
+    return "One way";
+  }
+
+  // Distinguish out-and-back vs loop by checking how much of the return half retraces the outbound half
+  const mid = Math.floor(coords.length / 2);
+  const outStart = Math.floor(coords.length * 0.08);
+  const outEnd = Math.max(outStart + 1, Math.floor(coords.length * 0.45));
+  const retStart = Math.min(coords.length - 1, Math.floor(coords.length * 0.55));
+  const retEnd = Math.max(retStart + 1, Math.floor(coords.length * 0.92));
+
+  const outPts: Array<[number, number]> = [];
+  const outStep = Math.max(1, Math.floor((outEnd - outStart) / 36));
+  for (let i = outStart; i < outEnd; i += outStep) {
+    outPts.push(coords[i]);
+  }
+  if (outPts.length === 0) outPts.push(coords[Math.max(0, mid - 1)]);
+
+  const retStep = Math.max(1, Math.floor((retEnd - retStart) / 24));
+  let checked = 0;
+  let near = 0;
+  for (let i = retStart; i < retEnd; i += retStep) {
+    const [lon, lat] = coords[i];
+    checked += 1;
+    for (const [oLon, oLat] of outPts) {
+      if (approxDistKm(lat, lon, oLat, oLon) <= 0.1) {
+        near += 1;
+        break;
+      }
+    }
+  }
+
+  if (checked > 0 && near / checked >= 0.45) {
+    return "Out & back";
+  }
+  return "Loop";
+}
+
+function disambiguateLabels(loops: RouteLoop[]): void {
+  const byLabel = new Map<string, RouteLoop[]>();
+  for (const lp of loops) {
+    const list = byLabel.get(lp.label);
+    if (list) list.push(lp);
+    else byLabel.set(lp.label, [lp]);
+  }
+
+  // Step 1: append shape when two routes share sport + distance and shapes differ
+  for (const group of byLabel.values()) {
+    if (group.length < 2) continue;
+    const distinctShapes = new Set(group.map((g) => g.shape));
+    if (distinctShapes.size > 1) {
+      for (const lp of group) {
+        lp.label = `${lp.label} · ${lp.shape}`;
+      }
+    }
+  }
+
+  // Step 2: append avg elevation when still colliding
+  const byLabel2 = new Map<string, RouteLoop[]>();
+  for (const lp of loops) {
+    const list = byLabel2.get(lp.label);
+    if (list) list.push(lp);
+    else byLabel2.set(lp.label, [lp]);
+  }
+  for (const group of byLabel2.values()) {
+    if (group.length < 2) continue;
+    const distinctElev = new Set(group.map((g) => g.avgElevationM));
+    if (distinctElev.size > 1) {
+      for (const lp of group) {
+        if (lp.avgElevationM !== null) {
+          lp.label = `${lp.label} · +${lp.avgElevationM} m`;
+        }
+      }
+    }
+  }
+
+  // Step 3: append neighborhood (or short index) for any remaining exact collisions
+  const byLabel3 = new Map<string, RouteLoop[]>();
+  for (const lp of loops) {
+    const list = byLabel3.get(lp.label);
+    if (list) list.push(lp);
+    else byLabel3.set(lp.label, [lp]);
+  }
+  for (const group of byLabel3.values()) {
+    if (group.length < 2) continue;
+    const distinctHood = new Set(group.map((g) => g.neighborhood));
+    if (distinctHood.size > 1) {
+      for (const lp of group) {
+        lp.label = `${lp.label} · ${lp.neighborhood}`;
+      }
+    } else {
+      group.forEach((lp, idx) => {
+        if (idx > 0) lp.label = `${lp.label} #${idx + 1}`;
+      });
+    }
+  }
 }
 
 function buildSheetIndex(sheetActivities: Activity[]): Map<string, Activity[]> {
@@ -314,11 +430,14 @@ export function computeRouteLoops(
       return b.count - a.count;
     });
 
+    const shape = detectRouteShape(rep);
+
     out.push({
       id: `loop-${rep.id}`,
-      label: `${neighborhood} · ${avgDist.toFixed(1)} km`,
+      label: `${cl.sport} · ${avgDist.toFixed(1)} km`,
       neighborhood,
       sport: cl.sport,
+      shape,
       count: cl.items.length,
       uniqueAthletes: byAthlete.size,
       avgDistanceKm: avgDist,
@@ -330,6 +449,8 @@ export function computeRouteLoops(
       leaderboard,
     });
   }
+
+  disambiguateLabels(out);
 
   out.sort(
     (a, b) =>
