@@ -48,7 +48,6 @@ interface AppShellProps {
   onRefresh: () => void;
   refreshing: boolean;
   dataSource: "live" | "cache" | "snapshot";
-  goalPct?: number;
   seasonYears?: number[];
   onSelectSeasonYear?: (year: number) => void;
   children: ReactNode;
@@ -68,7 +67,6 @@ export function AppShell({
   onRefresh,
   refreshing,
   dataSource,
-  goalPct = 0,
   seasonYears,
   onSelectSeasonYear,
   children,
@@ -231,13 +229,6 @@ export function AppShell({
             </button>
           </div>
         </div>
-
-        {/* Embedded 1.5px group distance goal hairline */}
-        <div
-          className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-[var(--text)] transition-[width] duration-300"
-          style={{ width: `${Math.max(0, Math.min(100, goalPct))}%` }}
-          aria-hidden="true"
-        />
       </header>
 
       <main className="mx-auto max-w-[1240px] pb-20 lg:px-4 lg:pb-10">{children}</main>

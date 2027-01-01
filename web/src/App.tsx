@@ -292,12 +292,6 @@ export function App() {
     [activities, reviewSeason.year],
   );
 
-  const goalPct = useMemo(() => {
-    if (season.groupDistanceGoal <= 0) return 0;
-    const total = yearActivities.reduce((s, a) => s + a.distanceKm, 0);
-    return (total / season.groupDistanceGoal) * 100;
-  }, [yearActivities, season.groupDistanceGoal]);
-
   const rosterByTeam = useMemo(
     () => computeRosterByTeam(yearActivities, season),
     [yearActivities, season],
@@ -475,7 +469,6 @@ export function App() {
         onRefresh={() => void fetchData(true)}
         refreshing={refreshing}
         dataSource={dataSource}
-        goalPct={goalPct}
         seasonYears={AVAILABLE_YEARS}
         onSelectSeasonYear={handleSelectSeasonYear}
       >
