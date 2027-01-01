@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Locate, Loader2, X } from "lucide-react";
+import { ArrowRight, Locate, Loader2 } from "lucide-react";
 import {
   DEFAULT_MAP_CENTER,
   TILE_SIZE,
@@ -80,7 +80,7 @@ export function NearbyHeatmapCard({
   const decodedCacheRef = useRef<Map<string, [number, number][]>>(new Map());
   const [boxSize, setBoxSize] = useState({ width: 420, height: 156 });
 
-  const { coords: userCoords, status, error, locate, clear } = useUserLocation();
+  const { coords: userCoords, status, error, locate } = useUserLocation();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -302,18 +302,7 @@ export function NearbyHeatmapCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {usingUserLocation ? (
-            <button
-              type="button"
-              onClick={clear}
-              className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-              title="Stop centering on my location"
-            >
-              <X className="h-3 w-3" />
-              <span className="hidden sm:inline">Clear location</span>
-              <span className="sm:hidden">Clear</span>
-            </button>
-          ) : (
+          {!usingUserLocation && (
             <button
               type="button"
               onClick={locate}
