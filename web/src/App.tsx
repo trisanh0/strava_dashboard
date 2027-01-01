@@ -138,19 +138,19 @@ export function App() {
   const calendarSeasonYear = useMemo(() => getActiveSeasonYear(todayStr), [todayStr]);
   const reviewSeason = useMemo(() => getSeason(REVIEW_SEASON_YEAR), []);
 
-  // Dev-only ?year= sampling toggle so local dev defaults to full 2026 data when 2027 is sparse.
-  const [devYearOverride, setDevYearOverride] = useState<number | null>(() => {
-    if (!import.meta.env.DEV) return null;
+  // Optional ?year= season switcher override (defaults to current calendar season in prod;
+  // local dev falls back to reviewYear when the current year is still sparse).
+  const [seasonYearOverride, setSeasonYearOverride] = useState<number | null>(() => {
     const raw = Number(new URLSearchParams(window.location.search).get("year"));
     return Number.isFinite(raw) && AVAILABLE_YEARS.includes(raw) ? raw : null;
   });
 
-  const handleSelectDevYear = useCallback((year: number) => {
-    if (!import.meta.env.DEV) return;
+  const handleSelectSeasonYear = useCallback((year: number) => {
+    if (!AVAILABLE_YEARS.includes(year)) return;
     setHighlightRoute(null);
     setSelectedActivityModal(null);
     setDrawerAthlete(null);
-    setDevYearOverride(year);
+    setSeasonYearOverride(year);
     const params = new URLSearchParams(window.location.search);
     params.set("year", String(year));
     window.history.replaceState(
@@ -161,15 +161,16 @@ export function App() {
   }, []);
 
   const activeSeasonYear = useMemo(() => {
-    if (!import.meta.env.DEV) return calendarSeasonYear;
-    if (devYearOverride !== null && AVAILABLE_YEARS.includes(devYearOverride)) {
-      return devYearOverride;
+    if (seasonYearOverride !== null && AVAILABLE_YEARS.includes(seasonYearOverride)) {
+      return seasonYearOverride;
     }
-    const calCount = activities.filter((a) => a.year === calendarSeasonYear).length;
-    const revCount = activities.filter((a) => a.year === reviewSeason.year).length;
-    if (calCount < 5 && revCount > 0) return reviewSeason.year;
+    if (import.meta.env.DEV) {
+      const calCount = activities.filter((a) => a.year === calendarSeasonYear).length;
+      const revCount = activities.filter((a) => a.year === reviewSeason.year).length;
+      if (calCount < 5 && revCount > 0) return reviewSeason.year;
+    }
     return calendarSeasonYear;
-  }, [calendarSeasonYear, devYearOverride, activities, reviewSeason.year]);
+  }, [calendarSeasonYear, seasonYearOverride, activities, reviewSeason.year]);
 
   const season = useMemo(() => getSeason(activeSeasonYear), [activeSeasonYear]);
 
@@ -475,8 +476,8 @@ export function App() {
         refreshing={refreshing}
         dataSource={dataSource}
         goalPct={goalPct}
-        devYears={import.meta.env.DEV ? AVAILABLE_YEARS : undefined}
-        onSelectDevYear={import.meta.env.DEV ? handleSelectDevYear : undefined}
+        seasonYears={AVAILABLE_YEARS}
+        onSelectSeasonYear={handleSelectSeasonYear}
       >
         <div key={`${season.year}-${route.tab}`} className="animate-fade-up">
           {route.tab === "home" && me && (

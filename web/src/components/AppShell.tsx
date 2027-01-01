@@ -49,8 +49,8 @@ interface AppShellProps {
   refreshing: boolean;
   dataSource: "live" | "cache" | "snapshot";
   goalPct?: number;
-  devYears?: number[];
-  onSelectDevYear?: (year: number) => void;
+  seasonYears?: number[];
+  onSelectSeasonYear?: (year: number) => void;
   children: ReactNode;
 }
 
@@ -69,8 +69,8 @@ export function AppShell({
   refreshing,
   dataSource,
   goalPct = 0,
-  devYears,
-  onSelectDevYear,
+  seasonYears,
+  onSelectSeasonYear,
   children,
 }: AppShellProps) {
   const sourceLabel =
@@ -96,18 +96,21 @@ export function AppShell({
                   Sleep Comp
                 </span>
               </button>
-              {devYears && devYears.length > 1 && onSelectDevYear ? (
+              {seasonYears && seasonYears.length > 1 && onSelectSeasonYear ? (
                 <div
                   className="inline-flex overflow-hidden rounded-[3px] border border-[var(--border)] bg-[var(--bg)]"
-                  title="Dev season sample switcher"
+                  role="group"
+                  aria-label="Season year"
+                  title="Switch season"
                 >
-                  {devYears.map((yr, i) => {
+                  {seasonYears.map((yr, i) => {
                     const active = season.year === yr;
                     return (
                       <button
                         key={yr}
                         type="button"
-                        onClick={() => onSelectDevYear(yr)}
+                        onClick={() => onSelectSeasonYear(yr)}
+                        aria-pressed={active}
                         className={`px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums transition-colors ${
                           i > 0 ? "border-l border-[var(--border)]" : ""
                         } ${
