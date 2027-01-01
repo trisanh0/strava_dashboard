@@ -112,6 +112,15 @@ export interface TerritoryFogRoute {
   team: string;
   bbox: [number, number, number, number];
   coords: [number, number][];
+  merc: [number, number][];
+}
+
+function lngLatToMerc(lon: number, lat: number): [number, number] {
+  const mx = lon / 360 + 0.5;
+  const clampedLat = Math.max(-85.051129, Math.min(85.051129, lat));
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+  const my = 0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI);
+  return [mx, my];
 }
 
 export interface TerritoryState {
@@ -763,6 +772,7 @@ export function computeTerritoryState(
         team: act.team,
         bbox: act.bbox ?? computeCoordsBbox(act.coords),
         coords: act.coords,
+        merc: act.coords.map(([lon, lat]) => lngLatToMerc(lon, lat)),
       });
       if (!hasFilter || inFilter) {
         routeFeatures.push({

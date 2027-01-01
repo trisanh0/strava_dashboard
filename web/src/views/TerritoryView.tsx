@@ -18,6 +18,7 @@ import {
 import {
   LOCKED_RESOLUTION,
   type TerritoryDataset,
+  type TerritoryFogRoute,
   type TerritoryMode,
   computeMonthlyTerritoryRounds,
   computeTerritoryState,
@@ -124,7 +125,7 @@ export function TerritoryView({
     enabled: boolean;
     isDark: boolean;
     satellite: boolean;
-    routes: Array<{ name: string; team: string; bbox: [number, number, number, number]; coords: [number, number][] }>;
+    routes: TerritoryFogRoute[];
     filterAthlete: string | null;
     filterTeam: string | null;
   }>({ enabled: false, isDark, satellite: true, routes: [], filterAthlete: null, filterTeam: null });
@@ -301,29 +302,17 @@ export function TerritoryView({
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
     const fogCanvas = document.createElement("canvas");
-    fogCanvas.style.position = "absolute";
-    fogCanvas.style.inset = "0";
-    fogCanvas.style.width = "100%";
-    fogCanvas.style.height = "100%";
-    fogCanvas.style.pointerEvents = "none";
-    fogCanvas.style.zIndex = "1";
-    fogCanvas.style.display = "none";
-    map.getCanvasContainer().appendChild(fogCanvas);
     fogCanvasRef.current = fogCanvas;
 
-    const drawFog = () => {
+    const drawFog = (): boolean => {
       const canvas = fogCanvasRef.current;
       const params = fogDrawParamsRef.current;
-      if (!canvas) return;
-      if (!params.enabled) {
-        canvas.style.display = "none";
-        return;
-      }
-      canvas.style.display = "block";
+      if (!canvas || !params.enabled) return false;
+
       const rect = map.getCanvas().getBoundingClientRect();
       const width = rect.width;
       const height = rect.height;
-      if (width <= 0 || height <= 0) return;
+      if (width <= 0 || height <= 0) return false;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.round(width * dpr);
@@ -334,16 +323,16 @@ export function TerritoryView({
       }
 
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) return false;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = params.satellite
-        ? "rgba(12, 20, 34, 0.58)"
+        ? "rgba(10, 18, 34, 0.66)"
         : params.isDark
-          ? "rgba(2, 6, 14, 0.68)"
-          : "rgba(15, 23, 42, 0.48)";
+          ? "rgba(2, 6, 14, 0.74)"
+          : "rgba(15, 23, 42, 0.56)";
       ctx.fillRect(0, 0, width, height);
 
       const center = map.getCenter();
@@ -351,6 +340,16 @@ export function TerritoryView({
       const metersPerPx =
         (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / Math.pow(2, zoom);
       const coreWidthPx = Math.max(5, Math.min(48, 55 / Math.max(0.01, metersPerPx)));
+
+      const useFastMerc = map.getBearing() === 0 && map.getPitch() === 0;
+      const worldSize = 512 * Math.pow(2, zoom);
+      const centerMx = center.lng / 360 + 0.5;
+      const cSin = Math.sin(
+        (Math.max(-85.051129, Math.min(85.051129, center.lat)) * Math.PI) / 180,
+      );
+      const centerMy = 0.5 - Math.log((1 + cSin) / (1 - cSin)) / (4 * Math.PI);
+      const halfW = width / 2;
+      const halfH = height / 2;
 
       const bounds = map.getBounds();
       const pad = 0.02;
@@ -372,30 +371,41 @@ export function TerritoryView({
           continue;
         }
         const coords = route.coords;
-        if (coords.length < 2) continue;
+        const merc = route.merc;
+        const len = coords.length;
+        if (len < 2) continue;
 
         let lastX = -1e9;
         let lastY = -1e9;
-        let moved = false;
-        for (let i = 0; i < coords.length; i++) {
-          const p = map.project(coords[i]);
+        for (let i = 0; i < len; i++) {
+          let x: number;
+          let y: number;
+          if (useFastMerc) {
+            let dmx = merc[i][0] - centerMx;
+            if (dmx > 0.5) dmx -= 1;
+            else if (dmx < -0.5) dmx += 1;
+            x = halfW + dmx * worldSize;
+            y = halfH + (merc[i][1] - centerMy) * worldSize;
+          } else {
+            const p = map.project(coords[i]);
+            x = p.x;
+            y = p.y;
+          }
           if (i === 0) {
-            path.moveTo(p.x, p.y);
-            lastX = p.x;
-            lastY = p.y;
-            moved = true;
+            path.moveTo(x, y);
+            lastX = x;
+            lastY = y;
             hasAny = true;
           } else {
-            const dx = p.x - lastX;
-            const dy = p.y - lastY;
-            if (i === coords.length - 1 || dx * dx + dy * dy >= 2.25) {
-              path.lineTo(p.x, p.y);
-              lastX = p.x;
-              lastY = p.y;
+            const dx = x - lastX;
+            const dy = y - lastY;
+            if (i === len - 1 || dx * dx + dy * dy >= 2.25) {
+              path.lineTo(x, y);
+              lastX = x;
+              lastY = y;
             }
           }
         }
-        if (!moved) continue;
       }
 
       if (hasAny) {
@@ -409,9 +419,8 @@ export function TerritoryView({
         ctx.strokeStyle = "rgba(0,0,0,1)";
         ctx.stroke(path);
       }
+      return true;
     };
-
-    map.on("render", drawFog);
 
     const ro = new ResizeObserver(() => {
       map.resize();
@@ -460,6 +469,80 @@ export function TerritoryView({
         layout: { visibility: "none" },
         paint: { "raster-opacity": 0.75 },
       });
+
+      // Screen-space Fog of World custom WebGL layer inserted below labels and highlighted routes
+      let fogProgram: WebGLProgram | null = null;
+      let fogBuffer: WebGLBuffer | null = null;
+      let fogTexture: WebGLTexture | null = null;
+      let fogAPos = -1;
+      let fogUTex: WebGLUniformLocation | null = null;
+
+      const fogCustomLayer: maplibregl.CustomLayerInterface = {
+        id: "fog-canvas-layer",
+        type: "custom",
+        renderingMode: "2d",
+        onAdd(_m, gl) {
+          const vsSrc =
+            "attribute vec2 a_pos; varying vec2 v_uv; void main() { v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5); gl_Position = vec4(a_pos, 0.0, 1.0); }";
+          const fsSrc =
+            "precision mediump float; uniform sampler2D u_tex; varying vec2 v_uv; void main() { gl_FragColor = texture2D(u_tex, v_uv); }";
+          const vs = gl.createShader(gl.VERTEX_SHADER)!;
+          gl.shaderSource(vs, vsSrc);
+          gl.compileShader(vs);
+          const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+          gl.shaderSource(fs, fsSrc);
+          gl.compileShader(fs);
+          const prog = gl.createProgram()!;
+          gl.attachShader(prog, vs);
+          gl.attachShader(prog, fs);
+          gl.linkProgram(prog);
+          gl.deleteShader(vs);
+          gl.deleteShader(fs);
+          fogProgram = prog;
+          fogAPos = gl.getAttribLocation(prog, "a_pos");
+          fogUTex = gl.getUniformLocation(prog, "u_tex");
+
+          fogBuffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, fogBuffer);
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+            gl.STATIC_DRAW,
+          );
+
+          fogTexture = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, fogTexture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        },
+        render(gl) {
+          if (!fogProgram || !fogBuffer || !fogTexture || !drawFog()) return;
+          gl.useProgram(fogProgram);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, fogTexture);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fogCanvas);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          gl.uniform1i(fogUTex, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, fogBuffer);
+          gl.enableVertexAttribArray(fogAPos);
+          gl.vertexAttribPointer(fogAPos, 2, gl.FLOAT, false, 0, 0);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        },
+        onRemove(_m, gl) {
+          if (fogTexture) gl.deleteTexture(fogTexture);
+          if (fogBuffer) gl.deleteBuffer(fogBuffer);
+          if (fogProgram) gl.deleteProgram(fogProgram);
+          fogTexture = null;
+          fogBuffer = null;
+          fogProgram = null;
+        },
+      };
+      map.addLayer(fogCustomLayer, "satellite-labels");
 
       map.addSource("territory-hexes", {
         type: "geojson",
@@ -724,8 +807,6 @@ export function TerritoryView({
       cancelled = true;
       const c = map.getCenter();
       cameraRef.current = { center: [c.lng, c.lat], zoom: map.getZoom() };
-      map.off("render", drawFog);
-      fogCanvas.remove();
       fogCanvasRef.current = null;
       popup.remove();
       ro.disconnect();
@@ -1095,7 +1176,7 @@ export function TerritoryView({
       {/* Scoreboard Strip */}
       <section className="border-b border-[var(--border)]">
         {effectiveMode === "fog" ? (
-          <div className="grid grid-cols-2 divide-y divide-[var(--border)] text-center sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="grid grid-cols-3 divide-x divide-[var(--border)] text-center">
             <div className="px-3 py-3.5">
               <div className="text-[11px] text-[var(--text-subtle)]">Area cleared</div>
               <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
@@ -1103,20 +1184,14 @@ export function TerritoryView({
               </div>
             </div>
             <div className="px-3 py-3.5">
-              <div className="text-[11px] text-[var(--text-subtle)]">Hexes</div>
-              <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
-                {totals.totalHexes.toLocaleString("en-US")}
-              </div>
-            </div>
-            <div className="px-3 py-3.5">
               <div className="text-[11px] text-[var(--text-subtle)]">GPS routes</div>
               <div className="font-display mt-0.5 text-3xl font-extrabold leading-none tabular-nums text-[var(--text)]">
-                {dataset.gpsActivities}
+                {state.routeCount.toLocaleString("en-US")}
               </div>
             </div>
             <div className="px-3 py-3.5">
-              <div className="text-[11px] text-[var(--text-subtle)]">Most hexes</div>
-              <div className="mt-1 truncate text-lg font-bold text-[var(--text)]">
+              <div className="text-[11px] text-[var(--text-subtle)]">Top explorer</div>
+              <div className="font-display mt-0.5 truncate text-3xl font-extrabold leading-none text-[var(--text)]">
                 {explorers[0]?.name ?? "—"}
               </div>
             </div>
@@ -1146,7 +1221,7 @@ export function TerritoryView({
             </div>
             <div className="px-3 py-3.5">
               <div className="text-[11px] text-[var(--text-subtle)]">Most routes</div>
-              <div className="mt-1 truncate text-lg font-bold text-[var(--text)]">
+              <div className="font-display mt-0.5 truncate text-3xl font-extrabold leading-none text-[var(--text)]">
                 {explorers[0]?.name ?? "—"}
               </div>
             </div>
@@ -1661,9 +1736,6 @@ export function TerritoryView({
                     const act = activitiesById.get(ev.id);
                     if (act?.poly && onSelectHighlightRoute) {
                       localHighlightIdRef.current = act.id;
-                      if (effectiveMode === "fog" && hasRoutes) {
-                        setViewMode("heatmap");
-                      }
                       onSelectHighlightRoute({
                         id: act.id,
                         name: act.name,
