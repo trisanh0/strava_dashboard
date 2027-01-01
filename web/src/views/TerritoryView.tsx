@@ -1466,21 +1466,54 @@ export function TerritoryView({
                   <option value="" disabled>
                     Jump to area
                   </option>
-                  {clusters.map((cluster) => (
-                    <option key={cluster.label} value={cluster.label}>
-                      {cluster.label}
-                    </option>
-                  ))}
+                  {clusters.some((c) => c.group === "local") && (
+                    <optgroup label="Auckland">
+                      {clusters
+                        .filter((c) => c.group === "local")
+                        .map((cluster) => (
+                          <option key={cluster.label} value={cluster.label}>
+                            {cluster.label} ({cluster.count})
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
+                  {clusters.some((c) => c.group === "areas") && (
+                    <optgroup
+                      label={clusters.some((c) => c.group === "local") ? "More areas" : "Areas"}
+                    >
+                      {clusters
+                        .filter((c) => c.group === "areas")
+                        .map((cluster) => (
+                          <option key={cluster.label} value={cluster.label}>
+                            {cluster.label} ({cluster.count})
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             )}
             <button
               type="button"
-              onClick={() => flyToBounds(state.allBounds)}
+              onClick={() => {
+                const activeExplorer = filterAthlete
+                  ? explorers.find((e) => e.name === filterAthlete)
+                  : undefined;
+                flyToBounds(activeExplorer?.primaryBounds ?? state.primaryBounds);
+              }}
               className="rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
             >
-              Fit all
+              Reset view
             </button>
+            {effectiveMode === "fog" && (
+              <button
+                type="button"
+                onClick={() => flyToBounds(state.allBounds)}
+                className="rounded-[3px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                Fit all
+              </button>
+            )}
           </div>
         </div>
 

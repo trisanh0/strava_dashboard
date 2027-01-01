@@ -44,6 +44,8 @@ export interface TerritoryCluster {
   label: string;
   bounds: [[number, number], [number, number]];
   count: number;
+  athletes: number;
+  group: "local" | "areas";
 }
 
 export interface TerritoryExplorer {
@@ -461,21 +463,110 @@ function buildFogMask(cells: string[]): GeoJSON.FeatureCollection<GeoJSON.Polygo
   };
 }
 
-const KNOWN_CLUSTERS: Array<{
+const LOCAL_HOTSPOTS: Array<{
   label: string;
   lat: number;
   lon: number;
   radiusKm: number;
-  trimPct: number;
 }> = [
-  { label: "Auckland", lat: -36.89, lon: 174.83, radiusKm: 22, trimPct: 0.04 },
-  { label: "Botany", lat: -36.938, lon: 174.91, radiusKm: 5.5, trimPct: 0.03 },
-  { label: "City", lat: -36.862, lon: 174.772, radiusKm: 5.5, trimPct: 0.03 },
-  { label: "Brisbane", lat: -27.58, lon: 153.04, radiusKm: 20, trimPct: 0.04 },
-  { label: "Tauranga", lat: -37.685, lon: 176.165, radiusKm: 12, trimPct: 0.04 },
-  { label: "Dunedin", lat: -45.87, lon: 170.5, radiusKm: 14, trimPct: 0.04 },
-  { label: "Sydney", lat: -33.8688, lon: 151.2093, radiusKm: 22, trimPct: 0.04 },
+  { label: "Auckland CBD", lat: -36.855, lon: 174.765, radiusKm: 5.5 },
+  { label: "Botany", lat: -36.938, lon: 174.91, radiusKm: 5.5 },
 ];
+
+const CITY_LABELS: Array<{ label: string; lat: number; lon: number; maxKm?: number }> = [
+  { label: "Auckland", lat: -36.85, lon: 174.77 },
+  { label: "Waitakere", lat: -36.99, lon: 174.5, maxKm: 20 },
+  { label: "Hamilton", lat: -37.79, lon: 175.28 },
+  { label: "Tauranga", lat: -37.685, lon: 176.165 },
+  { label: "Rotorua", lat: -38.14, lon: 176.25 },
+  { label: "Tongariro", lat: -39.13, lon: 175.61, maxKm: 35 },
+  { label: "Waitomo", lat: -38.26, lon: 175.11, maxKm: 25 },
+  { label: "Wellington", lat: -41.29, lon: 174.78 },
+  { label: "Christchurch", lat: -43.53, lon: 172.64 },
+  { label: "Queenstown", lat: -45.03, lon: 168.66 },
+  { label: "Dunedin", lat: -45.87, lon: 170.5 },
+  { label: "Brisbane", lat: -27.47, lon: 153.02 },
+  { label: "Sydney", lat: -33.87, lon: 151.21 },
+  { label: "Melbourne", lat: -37.81, lon: 144.96 },
+  { label: "London", lat: 51.51, lon: -0.13 },
+  { label: "Paris", lat: 48.86, lon: 2.35 },
+  { label: "Amsterdam", lat: 52.37, lon: 4.9 },
+  { label: "Edinburgh", lat: 55.95, lon: -3.19 },
+  { label: "Ljubljana", lat: 46.05, lon: 14.51 },
+  { label: "Seoul", lat: 37.57, lon: 126.98 },
+  { label: "Tokyo", lat: 35.68, lon: 139.77 },
+  { label: "Phoenix", lat: 33.45, lon: -112.07, maxKm: 45 },
+];
+
+function formatCoordsLabel(lat: number, lon: number): string {
+  const ns = lat >= 0 ? "N" : "S";
+  const ew = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(lon).toFixed(2)}°${ew}`;
+}
+
+function labelForCentroid(lat: number, lon: number): string {
+  let bestLabel: string | null = null;
+  let bestDist = Infinity;
+  for (const city of CITY_LABELS) {
+    const limit = city.maxKm ?? 35;
+    const d = approxDistKm(lat, lon, city.lat, city.lon);
+    if (d <= limit && d < bestDist) {
+      bestDist = d;
+      bestLabel = city.label;
+    }
+  }
+  return bestLabel ?? formatCoordsLabel(lat, lon);
+}
+
+function trimmedBoundsFromPoints(
+  pts: Array<{ lat: number; lon: number }>,
+  trimPct = 0.04,
+): [[number, number], [number, number]] {
+  const cLats = pts.map((p) => p.lat).sort((a, b) => a - b);
+  const cLons = pts.map((p) => p.lon).sort((a, b) => a - b);
+  const n = pts.length;
+  const lo = n >= 12 ? Math.floor(n * trimPct) : 0;
+  const hi = n >= 12 ? Math.max(lo, n - 1 - lo) : n - 1;
+  return [
+    [cLons[lo], cLats[lo]],
+    [cLons[hi], cLats[hi]],
+  ];
+}
+
+function computeSpanningBounds(
+  lons: number[],
+  lats: number[],
+): [[number, number], [number, number]] {
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const sortedLons = [...lons].sort((a, b) => a - b);
+  const n = sortedLons.length;
+  if (n <= 1) {
+    const lon = sortedLons[0] ?? 0;
+    return [
+      [lon, minLat],
+      [lon, maxLat],
+    ];
+  }
+  // Find largest empty longitudinal gap so Pacific-spanning bounds don't wrap across Europe/Africa
+  let maxGap = -1;
+  let gapIdx = -1;
+  for (let i = 0; i < n; i++) {
+    const a = sortedLons[i];
+    const b = i === n - 1 ? sortedLons[0] + 360 : sortedLons[i + 1];
+    const gap = b - a;
+    if (gap > maxGap) {
+      maxGap = gap;
+      gapIdx = i;
+    }
+  }
+  const west = gapIdx === n - 1 ? sortedLons[0] : sortedLons[gapIdx + 1];
+  const east = gapIdx === n - 1 ? sortedLons[n - 1] : sortedLons[gapIdx] + 360;
+  return [
+    [west, minLat],
+    [east, maxLat],
+  ];
+}
 
 function resolveUniqueWinner(counts: Record<string, number>, teamIds: string[]): string | "Tie" {
   let bestTeam: string | null = null;
@@ -604,7 +695,10 @@ export function computeMonthlyTerritoryRounds(
 function approxDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const meanLatRad = (((lat1 + lat2) / 2) * Math.PI) / 180;
   const dy = (lat2 - lat1) * 111.32;
-  const dx = (lon2 - lon1) * 111.32 * Math.cos(meanLatRad);
+  let dlon = lon2 - lon1;
+  if (dlon > 180) dlon -= 360;
+  else if (dlon < -180) dlon += 360;
+  const dx = dlon * 111.32 * Math.cos(meanLatRad);
   return Math.hypot(dx, dy);
 }
 
@@ -967,62 +1061,140 @@ export function computeTerritoryState(
   const clusters: TerritoryCluster[] = [];
 
   if (lats.length > 0) {
-    allBounds = [
-      [Math.min(...lons), Math.min(...lats)],
-      [Math.max(...lons), Math.max(...lats)],
-    ];
+    allBounds = computeSpanningBounds(lons, lats);
 
-    for (const def of KNOWN_CLUSTERS) {
-      const cLats: number[] = [];
-      const cLons: number[] = [];
-      for (let i = 0; i < lats.length; i++) {
-        if (approxDistKm(lats[i], lons[i], def.lat, def.lon) <= def.radiusKm) {
-          cLats.push(lats[i]);
-          cLons.push(lons[i]);
-        }
-      }
-      if (cLats.length >= 3) {
-        cLats.sort((a, b) => a - b);
-        cLons.sort((a, b) => a - b);
-        const n = cLats.length;
-        const lo = n >= 12 ? Math.floor(n * def.trimPct) : 0;
-        const hi = n >= 12 ? Math.max(lo, n - 1 - lo) : n - 1;
-        clusters.push({
-          label: def.label,
-          bounds: [
-            [cLons[lo], cLats[lo]],
-            [cLons[hi], cLats[hi]],
-          ],
-          count: n,
+    // Heuristic 15 km BFS clustering over activity centroids (respects current filter when set)
+    const actPts: Array<{ lat: number; lon: number; name: string }> = [];
+    for (const act of chronological) {
+      if (hasFilter && !matchesFilter(act.name, act.team)) continue;
+      if (act.bbox && act.bbox.length === 4) {
+        actPts.push({
+          lat: (act.bbox[1] + act.bbox[3]) / 2,
+          lon: (act.bbox[0] + act.bbox[2]) / 2,
+          name: act.name,
+        });
+      } else if (act.coords && act.coords.length > 0) {
+        const b = computeCoordsBbox(act.coords);
+        actPts.push({
+          lat: (b[1] + b[3]) / 2,
+          lon: (b[0] + b[2]) / 2,
+          name: act.name,
         });
       }
     }
 
-    if (clusters.length > 0) {
-      primaryBounds = clusters[0].bounds;
-    } else {
-      const buckets = new Map<string, { lats: number[]; lons: number[] }>();
-      for (let i = 0; i < lats.length; i++) {
-        const key = `${Math.floor(lats[i] / 2)}_${Math.floor(lons[i] / 2)}`;
-        let b = buckets.get(key);
-        if (!b) {
-          b = { lats: [], lons: [] };
-          buckets.set(key, b);
+    const visited = new Uint8Array(actPts.length);
+    const metroClusters: Array<{
+      pts: Array<{ lat: number; lon: number; name: string }>;
+      count: number;
+      athletes: number;
+      clat: number;
+      clon: number;
+      label: string;
+    }> = [];
+
+    for (let i = 0; i < actPts.length; i++) {
+      if (visited[i]) continue;
+      const stack = [i];
+      visited[i] = 1;
+      const comp: Array<{ lat: number; lon: number; name: string }> = [];
+      const athSet = new Set<string>();
+      let latSum = 0;
+      let sinSum = 0;
+      let cosSum = 0;
+
+      while (stack.length > 0) {
+        const u = stack.pop()!;
+        const p = actPts[u];
+        comp.push(p);
+        athSet.add(p.name);
+        latSum += p.lat;
+        const rad = (p.lon * Math.PI) / 180;
+        sinSum += Math.sin(rad);
+        cosSum += Math.cos(rad);
+
+        for (let v = 0; v < actPts.length; v++) {
+          if (!visited[v] && approxDistKm(p.lat, p.lon, actPts[v].lat, actPts[v].lon) <= 15) {
+            visited[v] = 1;
+            stack.push(v);
+          }
         }
-        b.lats.push(lats[i]);
-        b.lons.push(lons[i]);
       }
-      let best: { lats: number[]; lons: number[] } | null = null;
-      for (const b of buckets.values()) {
-        if (!best || b.lats.length > best.lats.length) best = b;
+
+      const clat = latSum / comp.length;
+      const clon = (Math.atan2(sinSum, cosSum) * 180) / Math.PI;
+      metroClusters.push({
+        pts: comp,
+        count: comp.length,
+        athletes: athSet.size,
+        clat,
+        clon,
+        label: labelForCentroid(clat, clon),
+      });
+    }
+
+    metroClusters.sort((a, b) => b.count - a.count || b.athletes - a.athletes);
+
+    // Keep notable areas (>=10 routes, or shared >=5 routes / >=2 athletes); fallback to top 3 when sparse
+    const keptMetro = metroClusters.filter(
+      (c) => c.count >= 10 || (c.athletes >= 2 && c.count >= 5),
+    );
+    const chosenMetro = keptMetro.length > 0 ? keptMetro : metroClusters.slice(0, 3);
+
+    const usedLabels = new Set<string>();
+    const pickUniqueLabel = (base: string, clat: number, clon: number): string => {
+      if (!usedLabels.has(base)) {
+        usedLabels.add(base);
+        return base;
       }
-      primaryBounds =
-        best && best.lats.length > 0
-          ? [
-              [Math.min(...best.lons), Math.min(...best.lats)],
-              [Math.max(...best.lons), Math.max(...best.lats)],
-            ]
-          : allBounds;
+      const fallback = formatCoordsLabel(clat, clon);
+      usedLabels.add(fallback);
+      return fallback;
+    };
+
+    const aucklandMetro = chosenMetro.find((c) => c.label === "Auckland");
+    if (aucklandMetro) {
+      clusters.push({
+        label: pickUniqueLabel("Auckland", aucklandMetro.clat, aucklandMetro.clon),
+        bounds: trimmedBoundsFromPoints(aucklandMetro.pts, 0.04),
+        count: aucklandMetro.count,
+        athletes: aucklandMetro.athletes,
+        group: "local",
+      });
+    }
+
+    // Always include dedicated Auckland local hotspots (CBD & Botany) when populated
+    for (const def of LOCAL_HOTSPOTS) {
+      const sub = actPts.filter(
+        (p) => approxDistKm(p.lat, p.lon, def.lat, def.lon) <= def.radiusKm,
+      );
+      if (sub.length >= 3) {
+        const athSet = new Set(sub.map((p) => p.name));
+        clusters.push({
+          label: pickUniqueLabel(def.label, def.lat, def.lon),
+          bounds: trimmedBoundsFromPoints(sub, 0.03),
+          count: sub.length,
+          athletes: athSet.size,
+          group: "local",
+        });
+      }
+    }
+
+    for (const c of chosenMetro) {
+      if (c === aucklandMetro) continue;
+      clusters.push({
+        label: pickUniqueLabel(c.label, c.clat, c.clon),
+        bounds: trimmedBoundsFromPoints(c.pts, 0.04),
+        count: c.count,
+        athletes: c.athletes,
+        group: "areas",
+      });
+    }
+
+    if (chosenMetro.length > 0) {
+      primaryBounds = trimmedBoundsFromPoints(chosenMetro[0].pts, 0.04);
+    } else {
+      primaryBounds = allBounds;
     }
   }
 
